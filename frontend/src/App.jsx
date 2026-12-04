@@ -16,6 +16,11 @@ export default function App() {
   const [analysisBusy, setAnalysisBusy] = useState(false);
   const [remediationActions, setRemediationActions] = useState([]);
   const [remediationBusy, setRemediationBusy] = useState(false);
+  const [historyHours, setHistoryHours] = useState(6);
+  const [historyService, setHistoryService] = useState('ledger-service');
+  const [historyData, setHistoryData] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
 
   const loadData = useCallback(async () => {
     try {
@@ -51,6 +56,26 @@ export default function App() {
   const [selectedDetail, setSelectedDetail] = useState(null);
   useEffect(() => { loadData(); }, [loadData]);
 
+  const loadTelemetryHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const params = new URLSearchParams({ hours: String(historyHours) });
+      if (historyService !== 'all') params.set('service_id', historyService);
+      const response = await fetch(`${API_BASE}/api/telemetry/history?${params.toString()}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not load telemetry history');
+      setHistoryData(data.points || []);
+    } catch (err) {
+      setHistoryError(err.message);
+      setHistoryData([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [historyHours, historyService]);
+
+  useEffect(() => { loadTelemetryHistory(); }, [loadTelemetryHistory, services.length]);
+
   async function runScenario(scenario) {
     setBusy(true); setNotice(''); setError('');
     try {
@@ -61,6 +86,7 @@ export default function App() {
       if (!response.ok) throw new Error(data.detail || 'Simulation failed');
       setNotice(data.detection.detected ? `Incident detected: ${data.detection.probable_root_cause}` : data.detection.message);
       await loadData();
+      await loadTelemetryHistory();
       if (data.detection.incident_id) {
         const detail = await fetch(`${API_BASE}/api/incidents/${data.detection.incident_id}`);
         if (detail.ok) {
@@ -166,6 +192,7 @@ export default function App() {
       if (!response.ok) throw new Error('Reset failed');
       setNotice('Simulation reset. All services are back to baseline telemetry.');
       await loadData();
+      await loadTelemetryHistory();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -193,6 +220,7 @@ export default function App() {
           <a href="#services"><span>♧</span>Services</a>
           <a href="#topology"><span>⌘</span>Service Topology</a>
           <a href="#telemetry"><span>⌁</span>Telemetry</a>
+          <a href="#analytics"><span>▥</span>Performance Analytics</a>
           <a href="#investigation"><span>✳</span>AI Investigations</a>
           <a href="#recovery"><span>⬡</span>Recovery &amp; Approvals</a>
           <a href="#audit"><span>◷</span>Audit History</a>
@@ -224,6 +252,45 @@ export default function App() {
         <article className="metric-card"><span>Monitored services</span><strong>{pretty(overview?.service_count)}</strong><small>Fictional local environment</small></article>
         <article className="metric-card"><span>Active incidents</span><strong>{pretty(overview?.active_incidents)}</strong><small className="warning-text">Requires investigation</small></article>
         <article className="metric-card"><span>Healthy services</span><strong>{pretty(overview?.healthy_services)}</strong><small>Latest telemetry snapshot</small></article>
+      </section>
+      <section className="panel analytics-panel" id="analytics">
+        <div className="panel-heading analytics-heading">
+          <div>
+            <p className="eyebrow">HISTORICAL TELEMETRY</p>
+            <h3>Performance trends</h3>
+            <p className="muted">Explore recorded service metrics across a selected time window.</p>
+          </div>
+          <div className="chart-filters">
+            <label>Service
+              <select value={historyService} onChange={e => setHistoryService(e.target.value)}>
+                <option value="all">All services · average</option>
+                {services.map(service => <option key={service.service_id} value={service.service_id}>{service.display_name}</option>)}
+              </select>
+            </label>
+            <label>Time range
+              <select value={historyHours} onChange={e => setHistoryHours(Number(e.target.value))}>
+                <option value={1}>Last 1 hour</option>
+                <option value={6}>Last 6 hours</option>
+                <option value={24}>Last 24 hours</option>
+                <option value={168}>Last 7 days</option>
+              </select>
+            </label>
+            <button className="secondary-button chart-refresh" onClick={loadTelemetryHistory} disabled={historyLoading}>
+              {historyLoading ? 'Loading…' : 'Refresh'}
+            </button>
+          </div>
+        </div>
+        {historyError && <div className="alert">{historyError}</div>}
+        <div className="chart-meta">
+          <span>{historyData.length} recorded telemetry rows</span>
+          <span>Source: synthetic simulator snapshots</span>
+        </div>
+        {historyData.length === 0
+          ? <div className="chart-empty">
+              <strong>No recorded snapshots in this time range</strong>
+              <p>Run an incident simulation or reset to baseline to create a new telemetry snapshot. The charts only display stored measurements and do not invent historical values.</p>
+            </div>
+          : <TelemetryCharts rows={historyData} selectedService={historyService} />}
       </section>
       <section className="panel action-panel" id="scenario">
         <div><p className="eyebrow">CONTROLLED SCENARIO</p><h3>Run an incident simulation</h3><p className="muted">Inject synthetic ledger connection pool saturation and check whether the rules detect the downstream payment failures.</p></div>
@@ -403,4 +470,79 @@ function MetricBar({ label, value, percent, tone }) {
     <div><span>{label}</span><strong>{value}</strong></div>
     <div className="metric-track"><span className={tone} style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} /></div>
   </div>;
+}
+
+
+const CHART_METRICS = [
+  { key: 'latency_ms', label: 'Request latency', unit: 'ms', color: '#3267df' },
+  { key: 'error_rate', label: 'Error rate', unit: '%', color: '#e16b54' },
+  { key: 'cpu_percent', label: 'CPU utilization', unit: '%', color: '#8a5bd6' },
+  { key: 'memory_percent', label: 'Memory utilization', unit: '%', color: '#159b83' },
+  { key: 'pool_percent', label: 'Connection pool usage', unit: '%', color: '#c18a27' },
+];
+
+function TelemetryCharts({ rows, selectedService }) {
+  const grouped = selectedService === 'all'
+    ? Object.values(rows.reduce((acc, row) => {
+        const key = row.timestamp;
+        if (!acc[key]) acc[key] = { timestamp: key, count: 0, latency_ms: 0, error_rate: 0, cpu_percent: 0, memory_percent: 0, pool_percent: 0 };
+        acc[key].count += 1;
+        acc[key].latency_ms += Number(row.latency_ms || 0);
+        acc[key].error_rate += Number(row.error_rate || 0);
+        acc[key].cpu_percent += Number(row.cpu_percent || 0);
+        acc[key].memory_percent += Number(row.memory_percent || 0);
+        acc[key].pool_percent += row.max_connections ? (Number(row.active_connections) / Number(row.max_connections)) * 100 : 0;
+        return acc;
+      }, {})).map(item => ({
+        ...item,
+        latency_ms: item.latency_ms / item.count,
+        error_rate: item.error_rate / item.count,
+        cpu_percent: item.cpu_percent / item.count,
+        memory_percent: item.memory_percent / item.count,
+        pool_percent: item.pool_percent / item.count,
+      }))
+    : rows.map(row => ({ ...row, pool_percent: row.max_connections ? (Number(row.active_connections) / Number(row.max_connections)) * 100 : 0 }));
+  grouped.sort((x, y) => new Date(x.timestamp) - new Date(y.timestamp));
+  return <div className="charts-grid">
+    {CHART_METRICS.map(metric => <MetricChart key={metric.key} metric={metric} rows={grouped} />)}
+  </div>;
+}
+
+function MetricChart({ metric, rows }) {
+  const values = rows.map(row => Number(row[metric.key] || 0));
+  const maxValue = Math.max(...values, 1);
+  const minValue = Math.min(...values, 0);
+  const range = Math.max(maxValue - minValue, maxValue * 0.12, 1);
+  const width = 560, height = 190, left = 48, right = 14, top = 14, bottom = 34;
+  const plotW = width - left - right, plotH = height - top - bottom;
+  const coords = values.map((value, index) => ({
+    x: left + (values.length === 1 ? plotW / 2 : (index / (values.length - 1)) * plotW),
+    y: top + plotH - ((value - minValue) / range) * plotH,
+    value,
+    timestamp: rows[index].timestamp,
+  }));
+  const path = coords.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+  const formatTime = (value) => {
+    const date = new Date(value);
+    return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+  return <article className="metric-chart-card">
+    <div className="metric-chart-title"><div><strong>{metric.label}</strong><small>{rows.length} recorded points</small></div>
+      <span style={{ color: metric.color }}>{values.length ? `${values[values.length - 1].toFixed(1)} ${metric.unit}` : '—'}</span>
+    </div>
+    <svg className="metric-chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${metric.label} over time`}>
+      {[0,1,2,3].map(i => {
+        const y = top + (plotH / 3) * i;
+        const val = maxValue - (range / 3) * i;
+        return <g key={i}><line x1={left} x2={width-right} y1={y} y2={y} className="chart-grid-line"/>
+          <text x={left-8} y={y+4} textAnchor="end" className="chart-axis-label">{val.toFixed(metric.unit === 'ms' ? 0 : 1)}</text></g>;
+      })}
+      {coords.length > 1 && <path d={path} fill="none" stroke={metric.color} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"/>}
+      {coords.map((point, i) => <circle key={i} cx={point.x} cy={point.y} r="4.5" fill={metric.color}>
+        <title>{`${formatTime(point.timestamp)} · ${point.value.toFixed(2)} ${metric.unit}`}</title>
+      </circle>)}
+      <text x={left} y={height-8} className="chart-axis-label">{coords.length ? formatTime(coords[0].timestamp) : ''}</text>
+      <text x={width-right} y={height-8} textAnchor="end" className="chart-axis-label">{coords.length > 1 ? formatTime(coords[coords.length-1].timestamp) : 'Latest sample'}</text>
+    </svg>
+  </article>;
 }

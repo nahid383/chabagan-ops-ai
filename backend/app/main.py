@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
 load_dotenv()
 from fastapi import FastAPI, HTTPException
@@ -65,6 +65,36 @@ def services():
 @app.get("/api/telemetry/latest")
 def telemetry():
     return latest_telemetry()
+
+
+@app.get("/api/telemetry/history")
+def telemetry_history(hours: int = 6, service_id: str | None = None):
+    """Return recorded synthetic telemetry snapshots for the selected time window."""
+    if hours not in {1, 6, 24, 168}:
+        raise HTTPException(status_code=400, detail="hours must be one of: 1, 6, 24, 168")
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    with get_connection() as conn:
+        if service_id:
+            exists = conn.execute("SELECT 1 FROM services WHERE service_id = ?", (service_id,)).fetchone()
+            if not exists:
+                raise HTTPException(status_code=404, detail="Unknown service_id")
+            rows = conn.execute(
+                """SELECT telemetry_id, service_id, timestamp, cpu_percent, memory_percent,
+                          latency_ms, error_rate, active_connections, max_connections, status, scenario
+                   FROM telemetry WHERE timestamp >= ? AND service_id = ?
+                   ORDER BY timestamp ASC, telemetry_id ASC""",
+                (cutoff, service_id)).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT telemetry_id, service_id, timestamp, cpu_percent, memory_percent,
+                          latency_ms, error_rate, active_connections, max_connections, status, scenario
+                   FROM telemetry WHERE timestamp >= ?
+                   ORDER BY timestamp ASC, telemetry_id ASC""",
+                (cutoff,)).fetchall()
+    return {"hours": hours, "service_id": service_id, "points": [dict(row) for row in rows],
+            "data_source": "recorded_synthetic_telemetry",
+            "note": "Only snapshots actually recorded by the local simulator are shown; no historical values are fabricated."}
+
 
 @app.get("/api/incidents")
 def incidents():

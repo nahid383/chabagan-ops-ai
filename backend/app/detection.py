@@ -1,0 +1,54 @@
+from datetime import datetime, timezone
+from .database import get_connection
+from .simulator import latest_telemetry
+
+ERROR_RATE_THRESHOLD = 5.0
+POOL_UTILIZATION_THRESHOLD = 0.95
+
+
+def run_detection():
+    rows = latest_telemetry()
+    by_service = {row["service_id"]: row for row in rows}
+    ledger = by_service.get("ledger-service")
+    payments = by_service.get("payments-api")
+
+    # The scenario is attributed to the ledger only when its own pool evidence
+    # and the downstream payment symptom are both present.
+    if not ledger or not payments:
+        return {"detected": False, "message": "Insufficient telemetry to evaluate the scenario."}
+
+    pool_utilization = ledger["active_connections"] / max(ledger["max_connections"], 1)
+    ledger_pool_saturated = pool_utilization >= POOL_UTILIZATION_THRESHOLD
+    payment_errors_elevated = payments["error_rate"] >= ERROR_RATE_THRESHOLD
+
+    if not (ledger_pool_saturated and payment_errors_elevated):
+        return {"detected": False, "message": "No incident matched the configured detection rules.", "checked_services": len(rows)}
+
+    now = datetime.now(timezone.utc).isoformat()
+    incident_id = "INC-LEDGER-001"
+    evidence_items = [
+        ("ledger-service", "connection_pool", f"Ledger active connections are {ledger['active_connections']} of {ledger['max_connections']} ({pool_utilization:.0%}).", str(ledger["active_connections"]), str(ledger["max_connections"])),
+        ("ledger-service", "latency", f"Ledger latency is {ledger['latency_ms']} ms, above the 500 ms warning threshold.", str(ledger["latency_ms"]), "500 ms"),
+        ("payments-api", "error_rate", f"Payment API error rate is {payments['error_rate']}%, above the 5% threshold.", str(payments["error_rate"]), "5%"),
+    ]
+
+    with get_connection() as conn:
+        existing = conn.execute("SELECT incident_id FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()
+        if not existing:
+            conn.execute("""INSERT INTO incidents
+                (incident_id, title, severity, affected_service, probable_root_cause, status, summary, scenario, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (incident_id, "Payment failures caused by ledger pool saturation", "SEV-2",
+                 "payments-api", "ledger-service connection pool saturation", "investigating",
+                 "Payment errors are elevated while the upstream ledger connection pool is fully utilized. The ledger is the probable root cause; payments-api is the affected downstream service.",
+                 "ledger_pool_saturation", now, now))
+        else:
+            conn.execute("UPDATE incidents SET updated_at = ? WHERE incident_id = ?", (now, incident_id))
+        conn.execute("DELETE FROM evidence WHERE incident_id = ?", (incident_id,))
+        for service_id, evidence_type, observation, measured, threshold in evidence_items:
+            conn.execute("""INSERT INTO evidence
+                (incident_id, service_id, evidence_type, observation, measured_value, threshold_value, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (incident_id, service_id, evidence_type, observation, measured, threshold, now))
+
+    return {"detected": True, "incident_id": incident_id, "probable_root_cause": "ledger-service connection pool saturation", "affected_service": "payments-api", "evidence_count": len(evidence_items), "message": "Incident detected using deterministic telemetry rules."}

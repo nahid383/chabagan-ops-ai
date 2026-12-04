@@ -1,44 +1,25 @@
 # CHA-BAGAN OPS AI
 
-A beginner-friendly starter foundation for the AI Builders Hackathon 2026 challenge.
-
-## Prerequisites
-- Python 3.12 or newer
-- Node.js LTS and npm
-- Git
-- Visual Studio Code
+Milestone 2 adds a local SQLite database, eight fictional services, synthetic telemetry, a controlled ledger pool saturation scenario, and deterministic incident detection.
 
 ## Backend (PowerShell)
 ```powershell
 cd backend
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
 pip install -r requirements.txt
 python -m uvicorn app.main:app --reload
 ```
 
-If PowerShell blocks virtual-environment activation, run:
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-```
-
-Backend URLs:
-- http://127.0.0.1:8000/
-- http://127.0.0.1:8000/api/health
-- http://127.0.0.1:8000/api/demo/incident
-- http://127.0.0.1:8000/docs
-
-## Frontend (open a second PowerShell terminal)
+## Frontend (second PowerShell terminal)
 ```powershell
 cd frontend
 npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite, normally http://localhost:5173.
+Open http://localhost:5173. Click **Inject ledger incident** to create synthetic telemetry and run detection. Click **Reset to baseline** to clear the demo incident and restore normal values.
 
-## Notes
-- The incident is fictional demo data, not a live production alert.
-- No AI API key is required for this starter.
-- Never put API keys in frontend code or commit `.env` files.
+API documentation: http://127.0.0.1:8000/docs
+
+All telemetry is fictional and generated locally. This is not connected to a real payment system or production service mesh.

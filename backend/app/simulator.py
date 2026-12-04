@@ -1,0 +1,42 @@
+from datetime import datetime, timezone
+from .database import get_connection
+
+# Synthetic demonstration data only. These values are not live production telemetry.
+BASELINE = {
+    "edge-gateway": (24, 38, 42, 0.2, 18, 100),
+    "payments-api": (36, 51, 85, 0.4, 42, 150),
+    "ledger-service": (41, 57, 96, 0.3, 58, 120),
+    "settlement-service": (29, 44, 110, 0.2, 25, 100),
+    "kyc-service": (22, 40, 75, 0.1, 15, 80),
+    "notification-service": (18, 35, 60, 0.1, 12, 100),
+    "fx-service": (20, 33, 48, 0.1, 10, 80),
+    "fx-cache": (12, 28, 8, 0.05, 8, 100),
+}
+
+def record_snapshot(scenario="baseline"):
+    now = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        service_ids = [r[0] for r in conn.execute("SELECT service_id FROM services")]
+        for service_id in service_ids:
+            cpu, memory, latency, error, active, maximum = BASELINE[service_id]
+            if scenario == "ledger_pool_saturation":
+                if service_id == "ledger-service":
+                    cpu, memory, latency, error, active, maximum = 88, 79, 1850, 8.7, 120, 120
+                elif service_id == "payments-api":
+                    cpu, memory, latency, error, active, maximum = 71, 68, 1420, 14.2, 92, 150
+                elif service_id == "edge-gateway":
+                    cpu, memory, latency, error, active, maximum = 43, 45, 510, 3.1, 28, 100
+            status = "critical" if error >= 5 or (maximum and active / maximum >= 0.95) else ("degraded" if error >= 2 or latency >= 500 else "healthy")
+            conn.execute("""INSERT INTO telemetry
+                (service_id, timestamp, cpu_percent, memory_percent, latency_ms, error_rate,
+                 active_connections, max_connections, status, scenario)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (service_id, now, cpu, memory, latency, error, active, maximum, status, scenario))
+    return {"timestamp": now, "scenario": scenario, "services_recorded": len(service_ids)}
+
+def latest_telemetry():
+    with get_connection() as conn:
+        rows = conn.execute("""SELECT t.* FROM telemetry t
+            JOIN (SELECT service_id, MAX(telemetry_id) AS latest_id FROM telemetry GROUP BY service_id) x
+            ON t.telemetry_id = x.latest_id ORDER BY t.service_id""").fetchall()
+        return [dict(row) for row in rows]

@@ -1,15 +1,7 @@
-# Python
-backend/.venv/
-backend/__pycache__/
-*.py[cod]
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
 *.db
-backend/.env
-
-# Node
-frontend/node_modules/
-frontend/dist/
-
-# Editor / OS
-.vscode/
-.DS_Store
-Thumbs.db
+.env

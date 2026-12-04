@@ -17,11 +17,11 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 python -m uvicorn app.main:app --reload
 ```
-If PowerShell blocks virtual-environment activation, run this once in that terminal:
+
+If PowerShell blocks virtual-environment activation, run:
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
-Then activate the environment again.
 
 Backend URLs:
 - http://127.0.0.1:8000/
@@ -35,6 +35,7 @@ cd frontend
 npm install
 npm run dev
 ```
+
 Open the local URL printed by Vite, normally http://localhost:5173.
 
 ## Notes

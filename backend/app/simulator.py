@@ -40,3 +40,24 @@ def latest_telemetry():
             JOIN (SELECT service_id, MAX(telemetry_id) AS latest_id FROM telemetry GROUP BY service_id) x
             ON t.telemetry_id = x.latest_id ORDER BY t.service_id""").fetchall()
         return [dict(row) for row in rows]
+
+
+def record_current_state_snapshot():
+    """Record one periodic sample matching the current simulated incident state."""
+    with get_connection() as conn:
+        active_incident = conn.execute(
+            """SELECT incident_id FROM incidents
+               WHERE status NOT IN ('resolved', 'closed')
+               ORDER BY created_at DESC LIMIT 1"""
+        ).fetchone()
+        if not active_incident:
+            scenario = "baseline"
+        else:
+            latest_action = conn.execute(
+                """SELECT status FROM remediation_actions
+                   WHERE incident_id = ?
+                   ORDER BY created_at DESC LIMIT 1""",
+                (active_incident["incident_id"],)
+            ).fetchone()
+            scenario = "remediation_simulation" if latest_action and latest_action["status"] in ("executed", "verified") else "ledger_pool_saturation"
+    return record_snapshot(scenario)

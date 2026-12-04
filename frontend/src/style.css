@@ -219,3 +219,6 @@ footer span { color:#9aa4b3; }
   .chart-refresh { width:100%; }
   .chart-meta { flex-direction:column; }
 }
+
+.auto-refresh-control { display:flex !important; flex-direction:row !important; align-items:center; gap:6px !important; white-space:nowrap; padding:9px 10px; border:1px solid #d8e0eb; border-radius:8px; background:#fff; }
+.auto-refresh-control input { accent-color:#3267df; }

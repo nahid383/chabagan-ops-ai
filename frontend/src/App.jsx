@@ -21,6 +21,8 @@ export default function App() {
   const [historyData, setHistoryData] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastHistoryRefresh, setLastHistoryRefresh] = useState(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -64,8 +66,13 @@ export default function App() {
       if (historyService !== 'all') params.set('service_id', historyService);
       const response = await fetch(`${API_BASE}/api/telemetry/history?${params.toString()}`);
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Could not load telemetry history');
-      setHistoryData(data.points || []);
+
+if (!response.ok) {
+    throw new Error(data.detail || 'Could not load telemetry history');
+}
+
+setHistoryData(data.points || []);
+setLastHistoryRefresh(new Date());
     } catch (err) {
       setHistoryError(err.message);
       setHistoryData([]);
@@ -74,7 +81,19 @@ export default function App() {
     }
   }, [historyHours, historyService]);
 
-  useEffect(() => { loadTelemetryHistory(); }, [loadTelemetryHistory, services.length]);
+  useEffect(() => {
+    loadTelemetryHistory();
+  }, [loadTelemetryHistory, services.length]);
+
+  useEffect(() => {
+    if (!autoRefresh) return undefined;
+
+    const intervalId = window.setInterval(() => {
+      loadTelemetryHistory();
+    }, 30000);
+
+    return () => window.clearInterval(intervalId);
+  }, [autoRefresh, loadTelemetryHistory]);
 
   async function runScenario(scenario) {
     setBusy(true); setNotice(''); setError('');
@@ -275,6 +294,10 @@ export default function App() {
                 <option value={168}>Last 7 days</option>
               </select>
             </label>
+            <label className="auto-refresh-control">
+              <input type="checkbox" checked={autoRefresh} onChange={e => setAutoRefresh(e.target.checked)} />
+              Auto refresh
+            </label>
             <button className="secondary-button chart-refresh" onClick={loadTelemetryHistory} disabled={historyLoading}>
               {historyLoading ? 'Loading…' : 'Refresh'}
             </button>
@@ -283,7 +306,7 @@ export default function App() {
         {historyError && <div className="alert">{historyError}</div>}
         <div className="chart-meta">
           <span>{historyData.length} recorded telemetry rows</span>
-          <span>Source: synthetic simulator snapshots</span>
+          <span>Source: synthetic simulator snapshots · {lastHistoryRefresh ? `Updated ${lastHistoryRefresh.toLocaleTimeString()}` : 'Waiting for first refresh'}</span>
         </div>
         {historyData.length === 0
           ? <div className="chart-empty">

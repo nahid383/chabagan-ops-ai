@@ -6,12 +6,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from .database import get_connection, initialize_database
 from .seed import seed_services
-from .simulator import record_snapshot, latest_telemetry
+from .simulator import record_snapshot, latest_telemetry, record_current_state_snapshot
 from .detection import run_detection
 from .change_fixtures import seed_scenario_history
 from .analysis_engine import analyze_incident, latest_analysis
 from .remediation import create_plan, get_action, list_actions, approve_action, reject_action, execute_action, verify_action
 import os
+import asyncio
+
+telemetry_task = None
+telemetry_collector_status = {"enabled": True, "interval_seconds": int(os.getenv("TELEMETRY_INTERVAL_SECONDS", "30")), "last_sample_at": None, "samples_written": 0}
 
 app = FastAPI(title="CHA-BAGAN OPS AI", version="0.3.0", description="Local incident intelligence demonstration")
 app.add_middleware(
@@ -20,14 +24,40 @@ app.add_middleware(
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
 )
 
+async def telemetry_collection_loop():
+    interval = max(10, int(os.getenv("TELEMETRY_INTERVAL_SECONDS", "30")))
+    telemetry_collector_status["interval_seconds"] = interval
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            result = record_current_state_snapshot()
+            telemetry_collector_status["last_sample_at"] = result["timestamp"]
+            telemetry_collector_status["samples_written"] += result["services_recorded"]
+        except Exception as exc:
+            # Keep the API alive if a periodic sample fails; report the error in status.
+            telemetry_collector_status["last_error"] = str(exc)
+
 @app.on_event("startup")
-def startup():
+async def startup():
+    global telemetry_task
     initialize_database()
     seed_services()
     with get_connection() as conn:
         has_data = conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0]
     if not has_data:
         record_snapshot("baseline")
+    telemetry_task = asyncio.create_task(telemetry_collection_loop())
+
+@app.on_event("shutdown")
+async def shutdown():
+    global telemetry_task
+    if telemetry_task:
+        telemetry_task.cancel()
+        try:
+            await telemetry_task
+        except asyncio.CancelledError:
+            pass
+        telemetry_task = None
 
 @app.get("/")
 def root():
@@ -36,6 +66,10 @@ def root():
 @app.get("/api/health")
 def health():
     return {"status": "ok", "service": "chabagan-ops-ai-api", "timestamp": datetime.now(timezone.utc).isoformat()}
+
+@app.get("/api/telemetry/collector")
+def telemetry_collector():
+    return telemetry_collector_status
 
 @app.get("/api/overview")
 def overview():

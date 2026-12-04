@@ -23,6 +23,8 @@ export default function App() {
   const [historyError, setHistoryError] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lastHistoryRefresh, setLastHistoryRefresh] = useState(null);
+  const [anomalyData, setAnomalyData] = useState(null);
+  const [anomalyError, setAnomalyError] = useState('');
 
   const loadData = useCallback(async () => {
     try {
@@ -65,7 +67,7 @@ export default function App() {
       const params = new URLSearchParams({ hours: String(historyHours) });
       if (historyService !== 'all') params.set('service_id', historyService);
       const response = await fetch(`${API_BASE}/api/telemetry/history?${params.toString()}`);
-      const data = await response.json();
+     const data = await response.json();
 
 if (!response.ok) {
     throw new Error(data.detail || 'Could not load telemetry history');
@@ -81,18 +83,28 @@ setLastHistoryRefresh(new Date());
     }
   }, [historyHours, historyService]);
 
-  useEffect(() => {
-    loadTelemetryHistory();
-  }, [loadTelemetryHistory, services.length]);
+  const loadAnomalies = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/anomalies/latest`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not load anomaly findings');
+      setAnomalyData(data);
+      setAnomalyError('');
+    } catch (err) { setAnomalyError(err.message); }
+  }, []);
 
+  useEffect(() => { loadTelemetryHistory(); }, [loadTelemetryHistory, services.length]);
+  useEffect(() => { loadAnomalies(); }, [loadAnomalies, services.length]);
+
+  // Refresh historical telemetry every 30 seconds while auto-refresh is enabled.
   useEffect(() => {
     if (!autoRefresh) return undefined;
 
-    const intervalId = window.setInterval(() => {
+    const intervalId = setInterval(() => {
       loadTelemetryHistory();
     }, 30000);
 
-    return () => window.clearInterval(intervalId);
+    return () => clearInterval(intervalId);
   }, [autoRefresh, loadTelemetryHistory]);
 
   async function runScenario(scenario) {
@@ -271,6 +283,33 @@ setLastHistoryRefresh(new Date());
         <article className="metric-card"><span>Monitored services</span><strong>{pretty(overview?.service_count)}</strong><small>Fictional local environment</small></article>
         <article className="metric-card"><span>Active incidents</span><strong>{pretty(overview?.active_incidents)}</strong><small className="warning-text">Requires investigation</small></article>
         <article className="metric-card"><span>Healthy services</span><strong>{pretty(overview?.healthy_services)}</strong><small>Latest telemetry snapshot</small></article>
+      </section>
+      <section className="panel anomaly-panel" id="anomalies">
+        <div className="panel-heading">
+          <div><p className="eyebrow">ANOMALY INTELLIGENCE</p><h3>Cross-service anomaly findings</h3>
+            <p className="muted">Explainable threshold checks across the latest recorded service metrics.</p></div>
+          <button className="secondary-button" onClick={loadAnomalies}>Refresh findings</button>
+        </div>
+        {anomalyError && <div className="alert">{anomalyError}</div>}
+        {anomalyData && <>
+          <div className="anomaly-summary">
+            <div><strong>{anomalyData.services_checked}</strong><span>Services checked</span></div>
+            <div><strong>{anomalyData.anomaly_count}</strong><span>Findings</span></div>
+            <div><strong className="critical-text">{anomalyData.critical_count}</strong><span>Critical</span></div>
+            <div><strong className="warning-text">{anomalyData.warning_count}</strong><span>Warnings</span></div>
+          </div>
+          {anomalyData.findings.length ? <div className="anomaly-list">
+            {anomalyData.findings.map((finding, index) => <article className="anomaly-row" key={`${finding.service_id}-${finding.metric}-${index}`}>
+              <div className={`anomaly-severity ${finding.severity}`}>{finding.severity}</div>
+              <div className="anomaly-main"><strong>{finding.service_name} · {finding.metric_label}</strong>
+                <p>{finding.explanation}</p>
+                {finding.upstream_anomalies?.length > 0 && <small>Related dependency anomalies: {finding.upstream_anomalies.map(x => x.service_name).join(', ')}</small>}
+              </div>
+              <div className="anomaly-value">{finding.value} {finding.unit}</div>
+            </article>)}
+          </div> : <div className="chart-empty"><strong>No threshold anomalies detected</strong><p>All latest recorded metrics are currently below the configured warning thresholds.</p></div>}
+          <p className="anomaly-footnote">{anomalyData.method} · {anomalyData.data_source}</p>
+        </>}
       </section>
       <section className="panel analytics-panel" id="analytics">
         <div className="panel-heading analytics-heading">

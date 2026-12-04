@@ -69,6 +69,53 @@ def initialize_database():
             threshold_value TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS config_changes (
+            change_id TEXT PRIMARY KEY,
+            service_id TEXT NOT NULL,
+            changed_at TEXT NOT NULL,
+            setting_name TEXT NOT NULL,
+            old_value TEXT NOT NULL,
+            new_value TEXT NOT NULL,
+            description TEXT NOT NULL,
+            risk TEXT NOT NULL,
+            scenario TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS commit_history (
+            commit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            commit_hash TEXT NOT NULL,
+            service_id TEXT NOT NULL,
+            committed_at TEXT NOT NULL,
+            author TEXT NOT NULL,
+            message TEXT NOT NULL,
+            scenario TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS analysis_runs (
+            analysis_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
+            provider TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS remediation_actions (
+            action_id TEXT PRIMARY KEY,
+            incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
+            action_type TEXT NOT NULL,
+            parameters_json TEXT NOT NULL,
+            risk_level TEXT NOT NULL,
+            status TEXT NOT NULL,
+            requested_by TEXT NOT NULL,
+            approved_by TEXT,
+            approval_note TEXT,
+            before_state_json TEXT NOT NULL,
+            after_state_json TEXT,
+            created_at TEXT NOT NULL,
+            approved_at TEXT,
+            executed_at TEXT,
+            verified_at TEXT,
+            verification_json TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_remediation_incident
+            ON remediation_actions(incident_id, created_at DESC);
         """)
 
 def json_load(value):

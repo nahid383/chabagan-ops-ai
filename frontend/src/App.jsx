@@ -13,6 +13,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [analysisBusy, setAnalysisBusy] = useState(false);
+  const [remediationActions, setRemediationActions] = useState([]);
+  const [remediationBusy, setRemediationBusy] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -48,14 +51,104 @@ export default function App() {
       await loadData();
       if (data.detection.incident_id) {
         const detail = await fetch(`${API_BASE}/api/incidents/${data.detection.incident_id}`);
-        if (detail.ok) { setSelected(data.detection.incident_id); setSelectedDetail(await detail.json()); }
+        if (detail.ok) {
+          setSelected(data.detection.incident_id); setSelectedDetail(await detail.json());
+          setRemediationActions([]);
+        }
       }
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
 
+
+  async function analyzeSelectedIncident() {
+    if (!selected) return;
+    setAnalysisBusy(true); setError(''); setNotice('');
+    try {
+      const response = await fetch(`${API_BASE}/api/incidents/${selected}/analyze`, { method: 'POST' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Analysis failed');
+      setSelectedDetail(prev => prev ? { ...prev, latest_analysis: data } : prev);
+      setNotice(`Analysis generated using ${data.analysis.provider}.`);
+    } catch (err) { setError(err.message); }
+    finally { setAnalysisBusy(false); }
+  }
+
+
+  async function refreshRemediation(incidentId = selected) {
+    if (!incidentId) return;
+    const response = await fetch(`${API_BASE}/api/incidents/${incidentId}/remediation/actions`);
+    if (!response.ok) throw new Error('Could not load remediation actions');
+    setRemediationActions(await response.json());
+  }
+
+  async function remediationRequest(path, body) {
+    const response = await fetch(`${API_BASE}${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Remediation request failed');
+    return data;
+  }
+
+  async function createRemediationPlan() {
+    if (!selected) return;
+    setRemediationBusy(true); setError(''); setNotice('');
+    try {
+      const action = await remediationRequest(`/api/incidents/${selected}/remediation/plan`);
+      await refreshRemediation(selected);
+      setNotice(`Remediation plan ${action.action_id} created and awaits human approval.`);
+    } catch (err) { setError(err.message); }
+    finally { setRemediationBusy(false); }
+  }
+
+  async function approveRemediation(actionId) {
+    setRemediationBusy(true); setError(''); setNotice('');
+    try {
+      await remediationRequest(`/api/remediation/actions/${actionId}/approve`,
+        { approved_by: 'demo-operator', note: 'Approved from Operations Control Center' });
+      await refreshRemediation();
+      setNotice('Remediation approved. Execution is now available.');
+    } catch (err) { setError(err.message); }
+    finally { setRemediationBusy(false); }
+  }
+
+  async function rejectRemediation(actionId) {
+    setRemediationBusy(true); setError(''); setNotice('');
+    try {
+      await remediationRequest(`/api/remediation/actions/${actionId}/reject`,
+        { rejected_by: 'demo-operator', note: 'Rejected from Operations Control Center' });
+      await refreshRemediation();
+      setNotice('Remediation rejected and recorded in the audit history.');
+    } catch (err) { setError(err.message); }
+    finally { setRemediationBusy(false); }
+  }
+
+  async function executeRemediation(actionId) {
+    setRemediationBusy(true); setError(''); setNotice('');
+    try {
+      await remediationRequest(`/api/remediation/actions/${actionId}/execute`);
+      await refreshRemediation(); await loadData();
+      setNotice('Approved action executed in the simulated environment. Verify recovery next.');
+    } catch (err) { setError(err.message); }
+    finally { setRemediationBusy(false); }
+  }
+
+  async function verifyRemediation(actionId) {
+    setRemediationBusy(true); setError(''); setNotice('');
+    try {
+      const action = await remediationRequest(`/api/remediation/actions/${actionId}/verify`);
+      await refreshRemediation(); await loadData();
+      setNotice(action.status === 'verified'
+        ? 'Recovery verified. All checks passed and the incident was marked resolved.'
+        : 'Recovery verification failed. The incident remains open.');
+    } catch (err) { setError(err.message); }
+    finally { setRemediationBusy(false); }
+  }
+
   async function resetScenario() {
-    setBusy(true); setSelected(null); setSelectedDetail(null);
+    setBusy(true); setSelected(null); setSelectedDetail(null); setRemediationActions([]);
     try {
       const response = await fetch(`${API_BASE}/api/simulation/reset`, { method: 'POST' });
       if (!response.ok) throw new Error('Reset failed');
@@ -67,7 +160,11 @@ export default function App() {
 
   async function openIncident(id) {
     const response = await fetch(`${API_BASE}/api/incidents/${id}`);
-    if (response.ok) { setSelected(id); setSelectedDetail(await response.json()); }
+    if (response.ok) {
+      setSelected(id); setSelectedDetail(await response.json());
+      const actionResponse = await fetch(`${API_BASE}/api/incidents/${id}/remediation/actions`);
+      setRemediationActions(actionResponse.ok ? await actionResponse.json() : []);
+    }
   }
 
   return (
@@ -78,7 +175,7 @@ export default function App() {
         <div className="connection"><i />{apiStatus}</div>
       </header>
       <section className="intro">
-        <p className="eyebrow">MILESTONE 2 · INCIDENT INTELLIGENCE ENGINE</p>
+        <p className="eyebrow">MILESTONE 4 · INCIDENT RESPONSE & SAFE REMEDIATION</p>
         <h2>Service operations overview</h2>
         <p>Simulate service telemetry, detect failures and inspect evidence based incident attribution.</p>
       </section>
@@ -106,8 +203,94 @@ export default function App() {
         <div className="panel-heading"><div><p className="eyebrow">DETECTION RESULTS</p><h3>Incidents</h3></div><span className="subtle-label">Persisted in SQLite</span></div>
         {incidents.length ? incidents.map(i => <button className="incident-row" key={i.incident_id} onClick={() => openIncident(i.incident_id)}><span><strong>{i.title}</strong><small>{i.incident_id} · {i.affected_service}</small></span><span className="status-pill">{i.severity} · {i.status}</span></button>) : <p className="muted empty-state">No incidents detected. Run the ledger incident simulation to test detection.</p>}
       </section>
-      {selectedDetail && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">INCIDENT INVESTIGATION</p><h3>{selectedDetail.incident.title}</h3></div><span className="status-pill">{selectedDetail.incident.severity}</span></div><p className="root-cause"><strong>Probable root cause:</strong> {selectedDetail.incident.probable_root_cause}</p><p className="muted">{selectedDetail.incident.summary}</p><h4>Supporting evidence</h4>{selectedDetail.evidence.map(e => <div className="evidence-item" key={e.evidence_id}><strong>{e.service_id} · {e.evidence_type}</strong><p>{e.observation}</p><small>Measured: {e.measured_value} · Threshold: {e.threshold_value}</small></div>)}</section>}
-      <footer>CHA-BAGAN OPS AI <span>Milestone 2 · Synthetic telemetry and rule based detection</span></footer>
+      {selectedDetail && <section className="panel">
+        <div className="panel-heading"><div><p className="eyebrow">INCIDENT INVESTIGATION</p><h3>{selectedDetail.incident.title}</h3></div><span className="status-pill">{selectedDetail.incident.severity}</span></div>
+        <p className="root-cause"><strong>Rule-based probable root cause:</strong> {selectedDetail.incident.probable_root_cause}</p>
+        <p className="muted">{selectedDetail.incident.summary}</p>
+        <h4>Supporting evidence</h4>
+        {selectedDetail.evidence.map(e => <div className="evidence-item" key={e.evidence_id}><strong>Evidence #{e.evidence_id} · {e.service_id} · {e.evidence_type}</strong><p>{e.observation}</p><small>Measured: {e.measured_value} · Threshold: {e.threshold_value}</small></div>)}
+        <div className="analysis-action"><div><h4>AI-assisted root cause analysis</h4><p className="muted">Analyzes telemetry, the scenario's configuration change and commit metadata. It does not execute remediation.</p></div><button className="primary-button" disabled={analysisBusy} onClick={analyzeSelectedIncident}>{analysisBusy ? 'Analyzing…' : 'Analyze with AI'}</button></div>
+        {selectedDetail.latest_analysis && <AnalysisPanel result={selectedDetail.latest_analysis} />}
+        <section className="remediation-section">
+          <div className="analysis-action">
+            <div>
+              <p className="eyebrow">HUMAN-IN-THE-LOOP RESPONSE</p>
+              <h4>Safe remediation center</h4>
+              <p className="muted">Generate an allow-listed recovery proposal. Execution requires explicit operator approval and recovery is checked against fresh synthetic telemetry.</p>
+            </div>
+            <button className="primary-button" disabled={remediationBusy || ['resolved','closed'].includes(selectedDetail.incident.status)} onClick={createRemediationPlan}>
+              {remediationBusy ? 'Working…' : 'Generate remediation plan'}
+            </button>
+          </div>
+          {remediationActions.length === 0
+            ? <p className="muted empty-state">No remediation plans yet. Generate a plan after reviewing the incident evidence.</p>
+            : remediationActions.map(action => <RemediationCard key={action.action_id} action={action}
+                busy={remediationBusy} onApprove={approveRemediation} onReject={rejectRemediation}
+                onExecute={executeRemediation} onVerify={verifyRemediation} />)}
+        </section>
+      </section>}
+      <footer>CHA-BAGAN OPS AI <span>Milestone 4 · Synthetic telemetry, AI analysis and human-approved remediation</span></footer>
     </main>
   );
+}
+
+
+
+function RemediationCard({ action, busy, onApprove, onReject, onExecute, onVerify }) {
+  return <article className="remediation-card">
+    <div className="remediation-card-head">
+      <div><span className="eyebrow">ACTION {action.action_id}</span><h4>Increase ledger connection pool</h4></div>
+      <span className={`remediation-status ${action.status}`}>{(action.status || '').replaceAll('_',' ')}</span>
+    </div>
+    <div className="remediation-grid">
+      <div><small>Service</small><strong>{action.parameters?.service_id || 'ledger-service'}</strong></div>
+      <div><small>Current maximum</small><strong>{action.parameters?.from ?? '—'}</strong></div>
+      <div><small>Proposed maximum</small><strong>{action.parameters?.to ?? '—'}</strong></div>
+      <div><small>Risk</small><strong>{action.risk_level}</strong></div>
+    </div>
+    <p className="muted">This action changes only the fictional local simulation. No production infrastructure is connected.</p>
+    {action.approved_by && <p className="audit-line">Approved by {action.approved_by} · {action.approval_note || 'No note'}</p>}
+    <div className="actions remediation-buttons">
+      {action.status === 'pending_approval' && <>
+        <button className="primary-button" disabled={busy} onClick={() => onApprove(action.action_id)}>Approve</button>
+        <button className="secondary-button" disabled={busy} onClick={() => onReject(action.action_id)}>Reject</button>
+      </>}
+      {action.status === 'approved' && <button className="primary-button" disabled={busy} onClick={() => onExecute(action.action_id)}>Execute approved action</button>}
+      {action.status === 'executed' && <button className="primary-button" disabled={busy} onClick={() => onVerify(action.action_id)}>Verify recovery</button>}
+    </div>
+    {action.verification && <div className="verification-box">
+      <strong>{action.verification.verified ? 'Recovery verified' : 'Verification failed'}</strong>
+      {Object.entries(action.verification.checks || {}).map(([key,value]) =>
+        <div className="verification-check" key={key}><span>{key.replaceAll('_',' ')}</span><b className={value ? 'pass' : 'fail'}>{value ? 'PASS' : 'FAIL'}</b></div>)}
+      <small>{action.verification.note}</small>
+    </div>}
+    <details className="audit-details"><summary>View action audit details</summary>
+      <pre>{JSON.stringify({action_id:action.action_id,status:action.status,requested_by:action.requested_by,
+        approved_by:action.approved_by,created_at:action.created_at,approved_at:action.approved_at,
+        executed_at:action.executed_at,verified_at:action.verified_at,before_state:action.before_state,
+        after_state:action.after_state},null,2)}</pre>
+    </details>
+  </article>;
+}
+
+function AnalysisPanel({ result }) {
+  const analysis = result.analysis || result;
+  const percent = Math.round((analysis.confidence || 0) * 100);
+  return <div className="analysis-result">
+    <div className="analysis-topline"><span className="eyebrow">ANALYSIS RESULT</span><span className="provider-tag">{analysis.provider || result.provider || 'analysis'}</span></div>
+    <h3>{analysis.root_cause}</h3>
+    <div className="confidence-row"><strong>{percent}% confidence</strong><span>Confidence is an estimate, not a calibrated probability.</span></div>
+    <p className="muted">{analysis.explanation}</p>
+    <h4>Evidence-based findings</h4>
+    {(analysis.findings || []).map((item, index) => <div className="evidence-item" key={index}><strong>{item.claim}</strong><p>{item.interpretation}</p><small>Evidence IDs: {(item.evidence_ids || []).join(', ') || 'Not supplied'}</small></div>)}
+    <h4>Configuration changes considered</h4>
+    {(analysis.configuration_changes || []).length ? (analysis.configuration_changes || []).map((item, index) => <div className="context-item" key={index}><strong>{item.change_id || 'Configuration change'} · {item.service_id}</strong><p>{item.description || item.note}</p><small>{item.note || `Risk: ${item.risk}`}</small></div>) : <p className="muted">No configuration changes were recorded for this scenario.</p>}
+    <h4>Related commits considered</h4>
+    {(analysis.related_commits || []).length ? (analysis.related_commits || []).map((item, index) => <div className="context-item" key={index}><strong>{item.commit_hash} · {item.service_id}</strong><p>{item.message}</p><small>{item.note || `Author: ${item.author}`}</small></div>) : <p className="muted">No commit metadata was recorded for this scenario.</p>}
+    <h4>Recommended next checks</h4>
+    <ul>{(analysis.recommended_next_checks || []).map((item, index) => <li key={index}>{item}</li>)}</ul>
+    <h4>Alternative hypotheses</h4>
+    <ul>{(analysis.alternative_hypotheses || []).map((item, index) => <li key={index}>{item}</li>)}</ul>
+    <div className="limitations"><strong>Limitations</strong><ul>{(analysis.limitations || []).map((item, index) => <li key={index}>{item}</li>)}</ul></div>
+  </div>;
 }

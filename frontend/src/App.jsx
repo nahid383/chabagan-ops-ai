@@ -29,9 +29,21 @@ export default function App() {
       ]);
       setApiStatus(`Connected · ${health.status}`);
       setOverview(overviewData); setServices(serviceData); setIncidents(incidentData); setError('');
-      if (selected) {
-        const detailRes = await fetch(`${API_BASE}/api/incidents/${selected}`);
-        if (detailRes.ok) setSelectedDetail(await detailRes.json());
+      // Automatically open the newest incident so the AI analysis control
+      // is visible immediately, without requiring an extra row click.
+      const incidentToOpen = selected || incidentData?.[0]?.incident_id;
+      if (incidentToOpen) {
+        const detailRes = await fetch(`${API_BASE}/api/incidents/${incidentToOpen}`);
+        if (detailRes.ok) {
+          setSelected(incidentToOpen);
+          setSelectedDetail(await detailRes.json());
+          const actionsRes = await fetch(`${API_BASE}/api/incidents/${incidentToOpen}/remediation/actions`);
+          setRemediationActions(actionsRes.ok ? await actionsRes.json() : []);
+        }
+      } else {
+        setSelected(null);
+        setSelectedDetail(null);
+        setRemediationActions([]);
       }
     } catch (err) { setApiStatus('Backend unavailable'); setError('Start the FastAPI backend and refresh this page.'); }
   }, [selected]);
@@ -175,7 +187,7 @@ export default function App() {
         <div className="connection"><i />{apiStatus}</div>
       </header>
       <section className="intro">
-        <p className="eyebrow">MILESTONE 4 · INCIDENT RESPONSE & SAFE REMEDIATION</p>
+        <p className="eyebrow">MILESTONE 4 · AI INCIDENT COMMANDER</p>
         <h2>Service operations overview</h2>
         <p>Simulate service telemetry, detect failures and inspect evidence based incident attribution.</p>
       </section>
@@ -200,6 +212,20 @@ export default function App() {
         </tbody></table></div>
       </section>
       <section className="panel">
+        <div className="panel-heading">
+          <div><p className="eyebrow">DEPENDENCY MAP</p><h3>Service topology</h3></div>
+          <span className="subtle-label">Declared service dependencies</span>
+        </div>
+        <ServiceTopology services={services} />
+      </section>
+      <section className="panel">
+        <div className="panel-heading">
+          <div><p className="eyebrow">TELEMETRY SNAPSHOT</p><h3>Service performance indicators</h3></div>
+          <span className="subtle-label">Latest recorded values · synthetic data</span>
+        </div>
+        <TelemetryOverview services={services} />
+      </section>
+      <section className="panel">
         <div className="panel-heading"><div><p className="eyebrow">DETECTION RESULTS</p><h3>Incidents</h3></div><span className="subtle-label">Persisted in SQLite</span></div>
         {incidents.length ? incidents.map(i => <button className="incident-row" key={i.incident_id} onClick={() => openIncident(i.incident_id)}><span><strong>{i.title}</strong><small>{i.incident_id} · {i.affected_service}</small></span><span className="status-pill">{i.severity} · {i.status}</span></button>) : <p className="muted empty-state">No incidents detected. Run the ledger incident simulation to test detection.</p>}
       </section>
@@ -209,7 +235,7 @@ export default function App() {
         <p className="muted">{selectedDetail.incident.summary}</p>
         <h4>Supporting evidence</h4>
         {selectedDetail.evidence.map(e => <div className="evidence-item" key={e.evidence_id}><strong>Evidence #{e.evidence_id} · {e.service_id} · {e.evidence_type}</strong><p>{e.observation}</p><small>Measured: {e.measured_value} · Threshold: {e.threshold_value}</small></div>)}
-        <div className="analysis-action"><div><h4>AI-assisted root cause analysis</h4><p className="muted">Analyzes telemetry, the scenario's configuration change and commit metadata. It does not execute remediation.</p></div><button className="primary-button" disabled={analysisBusy} onClick={analyzeSelectedIncident}>{analysisBusy ? 'Analyzing…' : 'Analyze with AI'}</button></div>
+        <div className="analysis-action"><div><h4>AI-assisted root cause analysis</h4><p className="muted">Analyzes telemetry, the scenario's configuration change and commit metadata. It does not execute remediation.</p></div><button className="primary-button" disabled={analysisBusy} onClick={analyzeSelectedIncident}>{analysisBusy ? 'Analyzing…' : '✦ Analyze with AI'}</button></div>
         {selectedDetail.latest_analysis && <AnalysisPanel result={selectedDetail.latest_analysis} />}
         <section className="remediation-section">
           <div className="analysis-action">
@@ -292,5 +318,56 @@ function AnalysisPanel({ result }) {
     <h4>Alternative hypotheses</h4>
     <ul>{(analysis.alternative_hypotheses || []).map((item, index) => <li key={index}>{item}</li>)}</ul>
     <div className="limitations"><strong>Limitations</strong><ul>{(analysis.limitations || []).map((item, index) => <li key={index}>{item}</li>)}</ul></div>
+  </div>;
+}
+
+
+function ServiceTopology({ services }) {
+  if (!services.length) return <p className="muted">Waiting for service inventory.</p>;
+  const byId = Object.fromEntries(services.map(service => [service.service_id, service]));
+  return <div className="topology-grid">
+    {services.map(service => {
+      const dependencies = service.dependencies || [];
+      const telemetry = service.telemetry || {};
+      return <article className={`topology-node ${telemetry.status || 'unknown'}`} key={service.service_id}>
+        <div className="topology-node-head">
+          <span className={`topology-dot ${telemetry.status || 'unknown'}`} />
+          <strong>{service.display_name}</strong>
+          <span className={`service-status ${telemetry.status || 'unknown'}`}>{telemetry.status || 'unknown'}</span>
+        </div>
+        <small>{service.service_id}</small>
+        <div className="dependency-list">
+          <span>Depends on</span>
+          {dependencies.length
+            ? dependencies.map(id => <span className="dependency-chip" key={id}>{byId[id]?.display_name || id}</span>)
+            : <span className="dependency-chip none">No declared dependencies</span>}
+        </div>
+      </article>;
+    })}
+  </div>;
+}
+
+function TelemetryOverview({ services }) {
+  if (!services.length) return <p className="muted">No telemetry available.</p>;
+  return <div className="telemetry-grid">
+    {services.map(service => {
+      const t = service.telemetry || {};
+      const latency = Number(t.latency_ms || 0);
+      const errors = Number(t.error_rate || 0);
+      const pool = t.max_connections ? (Number(t.active_connections) / Number(t.max_connections)) * 100 : 0;
+      return <article className="telemetry-card" key={service.service_id}>
+        <div className="telemetry-card-head"><strong>{service.display_name}</strong><span className={`service-status ${t.status || 'unknown'}`}>{t.status || 'unknown'}</span></div>
+        <MetricBar label="Latency" value={`${latency.toFixed(0)} ms`} percent={Math.min(100, latency / 20)} tone={latency >= 500 ? 'danger' : 'normal'} />
+        <MetricBar label="Error rate" value={`${errors.toFixed(2)}%`} percent={Math.min(100, errors * 5)} tone={errors >= 5 ? 'danger' : 'normal'} />
+        <MetricBar label="Connection pool" value={`${pool.toFixed(0)}%`} percent={pool} tone={pool >= 95 ? 'danger' : pool >= 80 ? 'warning' : 'normal'} />
+      </article>;
+    })}
+  </div>;
+}
+
+function MetricBar({ label, value, percent, tone }) {
+  return <div className="metric-bar-row">
+    <div><span>{label}</span><strong>{value}</strong></div>
+    <div className="metric-track"><span className={tone} style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} /></div>
   </div>;
 }

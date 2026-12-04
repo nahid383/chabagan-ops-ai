@@ -71,3 +71,33 @@ footer { display: flex; justify-content: space-between; gap: 12px; color: #6f819
 .audit-details pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#0b1421; border-radius:8px; padding:12px; color:#b8c7d9; max-height:260px; overflow:auto; }
 button:disabled { opacity:.55; cursor:not-allowed; }
 @media(max-width:760px) { .remediation-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .remediation-card-head { align-items:flex-start; flex-direction:column; } }
+
+
+/* Milestone 5: topology and telemetry visualization */
+.topology-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.topology-node { background:#0d1726; border:1px solid #253247; border-radius:12px; padding:14px; min-width:0; }
+.topology-node.critical { border-color:#8d3c4b; }
+.topology-node.degraded { border-color:#806334; }
+.topology-node-head { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.topology-node-head strong { flex:1; min-width:120px; font-size:13px; }
+.topology-node > small { display:block; color:#8192aa; margin:6px 0 12px 17px; }
+.topology-dot { width:8px; height:8px; border-radius:50%; background:#54c69a; }
+.topology-dot.critical { background:#ff667c; box-shadow:0 0 10px #ff667c66; }
+.topology-dot.degraded { background:#eab45f; }
+.dependency-list { display:flex; align-items:center; flex-wrap:wrap; gap:6px; border-top:1px solid #202d40; padding-top:10px; }
+.dependency-list > span:first-child { color:#8293aa; font-size:11px; margin-right:3px; }
+.dependency-chip { background:#18283b; color:#b9cce3; border:1px solid #2b405a; border-radius:20px; padding:4px 8px; font-size:10px; }
+.dependency-chip.none { color:#7f91a9; }
+.telemetry-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.telemetry-card { background:#0d1726; border:1px solid #253247; border-radius:12px; padding:14px; }
+.telemetry-card-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:14px; font-size:13px; }
+.metric-bar-row { margin-top:10px; }
+.metric-bar-row > div:first-child { display:flex; justify-content:space-between; color:#9aabc0; font-size:11px; margin-bottom:6px; }
+.metric-bar-row strong { color:#e3ebf6; font-variant-numeric:tabular-nums; }
+.metric-track { height:6px; background:#1c2a3d; border-radius:20px; overflow:hidden; }
+.metric-track > span { display:block; height:100%; background:#55c69a; border-radius:20px; }
+.metric-track > span.warning { background:#eab45f; }
+.metric-track > span.danger { background:#ef667a; }
+@media (max-width:700px) {
+  .topology-grid,.telemetry-grid { grid-template-columns:1fr; }
+}

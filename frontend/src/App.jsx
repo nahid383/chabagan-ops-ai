@@ -180,14 +180,41 @@ export default function App() {
   }
 
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <div className="brand-mark">CB</div>
-        <div><p className="eyebrow">OPERATIONS CONTROL CENTER</p><h1>CHA-BAGAN <span>OPS AI</span></h1></div>
-        <div className="connection"><i />{apiStatus}</div>
-      </header>
-      <section className="intro">
-        <p className="eyebrow">MILESTONE 4 · AI INCIDENT COMMANDER</p>
+    <div className="workspace">
+      <aside className="sidebar">
+        <a className="sidebar-brand" href="#dashboard">
+          <span className="brand-mark">⌁</span>
+          <span><strong>CHA-BAGAN</strong><small>OPS AI COMMAND CENTER</small></span>
+        </a>
+        <p className="sidebar-label">MAIN MENU</p>
+        <nav className="side-nav" aria-label="Main navigation">
+          <a className="active" href="#dashboard"><span>▦</span>Dashboard</a>
+          <a href="#incidents"><span>△</span>Incidents</a>
+          <a href="#services"><span>♧</span>Services</a>
+          <a href="#topology"><span>⌘</span>Service Topology</a>
+          <a href="#telemetry"><span>⌁</span>Telemetry</a>
+          <a href="#investigation"><span>✳</span>AI Investigations</a>
+          <a href="#recovery"><span>⬡</span>Recovery &amp; Approvals</a>
+          <a href="#audit"><span>◷</span>Audit History</a>
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="operator-mini"><span className="operator-avatar">OP</span><span><strong>Operator</strong><small>Site Reliability Engineer</small></span></div>
+          <small className="version-label">CHA-BAGAN OPS AI v1.0 · DEMO</small>
+        </div>
+      </aside>
+      <div className="main-column">
+        <header className="topbar">
+          <div className="topbar-title"><strong>Operations Center</strong><small>Monitor and manage your service mesh</small></div>
+          <div className="topbar-right">
+            <span className="environment-pill"><i />Simulation</span>
+            <span className="connection"><i />{apiStatus}</span>
+            <span className="operator-avatar">OP</span>
+            <span className="operator-label"><strong>Operator</strong><small>Site Reliability Engineer</small></span>
+          </div>
+        </header>
+      <main className="app-shell">
+      <section className="intro" id="dashboard">
+        <p className="eyebrow">OPERATIONS CONTROL CENTER · AI INCIDENT COMMANDER</p>
         <h2>Service operations overview</h2>
         <p>Simulate service telemetry, detect failures and inspect evidence based incident attribution.</p>
       </section>
@@ -198,7 +225,7 @@ export default function App() {
         <article className="metric-card"><span>Active incidents</span><strong>{pretty(overview?.active_incidents)}</strong><small className="warning-text">Requires investigation</small></article>
         <article className="metric-card"><span>Healthy services</span><strong>{pretty(overview?.healthy_services)}</strong><small>Latest telemetry snapshot</small></article>
       </section>
-      <section className="panel action-panel">
+      <section className="panel action-panel" id="scenario">
         <div><p className="eyebrow">CONTROLLED SCENARIO</p><h3>Run an incident simulation</h3><p className="muted">Inject synthetic ledger connection pool saturation and check whether the rules detect the downstream payment failures.</p></div>
         <div className="actions">
           <button className="primary-button" disabled={busy} onClick={() => runScenario('ledger_pool_saturation')}>{busy ? 'Running…' : 'Inject ledger incident'}</button>
@@ -211,25 +238,25 @@ export default function App() {
           {services.map(s => <tr key={s.service_id}><td><strong>{s.display_name}</strong><small className="cell-sub">{s.service_id}</small></td><td><span className={`service-status ${s.telemetry?.status || 'unknown'}`}>{s.telemetry?.status || 'unknown'}</span></td><td>{s.telemetry?.latency_ms ?? '—'} ms</td><td>{s.telemetry?.error_rate ?? '—'}%</td><td>{s.telemetry ? `${s.telemetry.active_connections}/${s.telemetry.max_connections}` : '—'}</td></tr>)}
         </tbody></table></div>
       </section>
-      <section className="panel">
+      <section className="panel" id="topology">
         <div className="panel-heading">
           <div><p className="eyebrow">DEPENDENCY MAP</p><h3>Service topology</h3></div>
           <span className="subtle-label">Declared service dependencies</span>
         </div>
         <ServiceTopology services={services} />
       </section>
-      <section className="panel">
+      <section className="panel" id="telemetry">
         <div className="panel-heading">
           <div><p className="eyebrow">TELEMETRY SNAPSHOT</p><h3>Service performance indicators</h3></div>
           <span className="subtle-label">Latest recorded values · synthetic data</span>
         </div>
         <TelemetryOverview services={services} />
       </section>
-      <section className="panel">
+      <section className="panel" id="incidents">
         <div className="panel-heading"><div><p className="eyebrow">DETECTION RESULTS</p><h3>Incidents</h3></div><span className="subtle-label">Persisted in SQLite</span></div>
         {incidents.length ? incidents.map(i => <button className="incident-row" key={i.incident_id} onClick={() => openIncident(i.incident_id)}><span><strong>{i.title}</strong><small>{i.incident_id} · {i.affected_service}</small></span><span className="status-pill">{i.severity} · {i.status}</span></button>) : <p className="muted empty-state">No incidents detected. Run the ledger incident simulation to test detection.</p>}
       </section>
-      {selectedDetail && <section className="panel">
+      {selectedDetail && <section className="panel" id="investigation">
         <div className="panel-heading"><div><p className="eyebrow">INCIDENT INVESTIGATION</p><h3>{selectedDetail.incident.title}</h3></div><span className="status-pill">{selectedDetail.incident.severity}</span></div>
         <p className="root-cause"><strong>Rule-based probable root cause:</strong> {selectedDetail.incident.probable_root_cause}</p>
         <p className="muted">{selectedDetail.incident.summary}</p>
@@ -237,7 +264,7 @@ export default function App() {
         {selectedDetail.evidence.map(e => <div className="evidence-item" key={e.evidence_id}><strong>Evidence #{e.evidence_id} · {e.service_id} · {e.evidence_type}</strong><p>{e.observation}</p><small>Measured: {e.measured_value} · Threshold: {e.threshold_value}</small></div>)}
         <div className="analysis-action"><div><h4>AI-assisted root cause analysis</h4><p className="muted">Analyzes telemetry, the scenario's configuration change and commit metadata. It does not execute remediation.</p></div><button className="primary-button" disabled={analysisBusy} onClick={analyzeSelectedIncident}>{analysisBusy ? 'Analyzing…' : '✦ Analyze with AI'}</button></div>
         {selectedDetail.latest_analysis && <AnalysisPanel result={selectedDetail.latest_analysis} />}
-        <section className="remediation-section">
+        <section className="remediation-section" id="recovery">
           <div className="analysis-action">
             <div>
               <p className="eyebrow">HUMAN-IN-THE-LOOP RESPONSE</p>
@@ -255,8 +282,14 @@ export default function App() {
                 onExecute={executeRemediation} onVerify={verifyRemediation} />)}
         </section>
       </section>}
-      <footer>CHA-BAGAN OPS AI <span>Milestone 4 · Synthetic telemetry, AI analysis and human-approved remediation</span></footer>
-    </main>
+      <section className="panel audit-anchor" id="audit">
+        <div className="panel-heading"><div><p className="eyebrow">AUDIT &amp; GOVERNANCE</p><h3>Action history</h3></div><span className="subtle-label">Persisted remediation records</span></div>
+        {remediationActions.length ? <p className="muted">Open the remediation action's audit details in the recovery section to inspect approval, execution and verification timestamps.</p> : <p className="muted">No remediation actions recorded for the selected incident yet.</p>}
+      </section>
+      <footer>CHA-BAGAN OPS AI <span>Simulation environment · AI investigation and human-approved remediation</span></footer>
+      </main>
+      </div>
+    </div>
   );
 }
 

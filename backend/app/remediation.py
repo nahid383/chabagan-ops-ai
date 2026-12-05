@@ -24,31 +24,94 @@ def _state():
     rows = latest_telemetry()
     return {r["service_id"]: r for r in rows}
 
+REMEDIATION_CATALOG = {
+    "ledger_pool_saturation": {
+        "action_type": "increase_ledger_connection_pool",
+        "title": "Increase ledger connection pool",
+        "service_id": "ledger-service", "risk": "medium",
+        "setting": "max_connections", "from": 120, "to": 160,
+        "checks": ["ledger_pool_below_capacity", "ledger_latency_below_500ms", "payments_error_rate_below_5pct"],
+        "recovery": {"ledger-service": (43, 58, 118, 0.3, 58, 160), "payments-api": (36, 51, 92, 0.4, 42, 150)},
+    },
+    "api_latency_spike": {
+        "action_type": "reduce_api_processing_load", "title": "Reduce simulated API processing load",
+        "service_id": "payments-api", "risk": "low", "setting": "request_load",
+        "from": "elevated", "to": "normalized",
+        "checks": ["payments_latency_below_500ms", "payments_error_rate_below_5pct"],
+        "recovery": {"payments-api": (38, 52, 180, 0.5, 48, 150)},
+    },
+    "memory_pressure": {
+        "action_type": "restart_memory_pressure_service", "title": "Restart ledger service in simulation",
+        "service_id": "ledger-service", "risk": "medium", "setting": "memory_pressure",
+        "from": "97%", "to": "58%",
+        "checks": ["ledger_memory_below_80pct"],
+        "recovery": {"ledger-service": (42, 58, 190, 0.4, 55, 120)},
+    },
+    "cpu_overload": {
+        "action_type": "reduce_cpu_workload", "title": "Reduce simulated CPU workload",
+        "service_id": "payments-api", "risk": "low", "setting": "cpu_workload",
+        "from": "97%", "to": "42%",
+        "checks": ["payments_cpu_below_90pct"],
+        "recovery": {"payments-api": (42, 55, 210, 0.4, 54, 150)},
+    },
+    "network_degradation": {
+        "action_type": "restore_network_path", "title": "Restore simulated network path",
+        "service_id": "edge-gateway", "risk": "medium", "setting": "network_latency",
+        "from": "elevated", "to": "normal",
+        "checks": ["gateway_latency_below_500ms", "payments_latency_below_500ms"],
+        "recovery": {"edge-gateway": (35, 42, 110, 0.2, 30, 100), "payments-api": (38, 50, 180, 0.3, 42, 150), "ledger-service": (40, 54, 210, 0.3, 48, 120)},
+    },
+    "cache_failure": {
+        "action_type": "restore_fx_cache", "title": "Restore FX cache service",
+        "service_id": "fx-cache", "risk": "low", "setting": "cache_health",
+        "from": "degraded", "to": "healthy",
+        "checks": ["fx_cache_error_below_5pct", "fx_service_latency_below_500ms"],
+        "recovery": {"fx-cache": (32, 45, 12, 0.1, 18, 100), "fx-service": (38, 48, 95, 0.2, 25, 80)},
+    },
+    "deployment_regression": {
+        "action_type": "rollback_simulated_deployment", "title": "Rollback simulated deployment",
+        "service_id": "payments-api", "risk": "high", "setting": "deployment_version",
+        "from": "regressed", "to": "last_known_good",
+        "checks": ["payments_latency_below_500ms", "payments_error_rate_below_5pct"],
+        "recovery": {"payments-api": (38, 52, 175, 0.3, 44, 150), "ledger-service": (40, 55, 210, 0.3, 50, 120)},
+    },
+}
+
 def create_plan(incident_id: str):
     incident = _incident(incident_id)
     if incident["status"] in ("resolved", "closed"):
         raise ValueError("This incident is already resolved or closed")
+    scenario = incident.get("scenario")
+    spec = REMEDIATION_CATALOG.get(scenario)
+    if not spec:
+        raise ValueError(f"No approved remediation strategy exists for scenario: {scenario}")
     state = _state()
-    ledger = state.get("ledger-service")
-    if not ledger:
-        raise ValueError("Ledger telemetry is unavailable")
-    if ledger["active_connections"] < ledger["max_connections"]:
-        raise ValueError("Ledger pool saturation is not currently present; refusing this demo action")
+    service_id = spec["service_id"]
+    current = state.get(service_id)
+    if not current:
+        raise ValueError(f"Telemetry for {service_id} is unavailable")
+    # Require the selected incident's scenario to be the latest recorded state
+    # for its target service. This prevents applying a stale plan to a newer scenario.
+    if current.get("scenario") != scenario:
+        raise ValueError("The selected incident is no longer the latest telemetry scenario for its service. Refresh the incident and inject it again before planning remediation.")
+    if scenario == "ledger_pool_saturation" and current["active_connections"] < current["max_connections"]:
+        raise ValueError("Ledger pool saturation is not present in the latest telemetry; refusing this demo action.")
     action_id = "ACT-" + uuid.uuid4().hex[:8].upper()
-    before = {"ledger_max_connections": ledger["max_connections"],
-              "ledger_active_connections": ledger["active_connections"],
-              "ledger_latency_ms": ledger["latency_ms"],
-              "payments_error_rate": state.get("payments-api", {}).get("error_rate")}
-    params = {"service_id": "ledger-service", "setting": "max_connections",
-              "from": ledger["max_connections"], "to": 160}
+    before = {sid: {key: row.get(key) for key in ("cpu_percent","memory_percent","latency_ms","error_rate","active_connections","max_connections")}
+              for sid,row in state.items() if sid in spec["recovery"]}
+    params = {"service_id": service_id, "setting": spec["setting"],
+              "from": spec["from"], "to": spec["to"], "scenario": scenario,
+              "affected_services": list(spec["recovery"]), "verification_checks": spec["checks"]}
     with get_connection() as conn:
         conn.execute("""INSERT INTO remediation_actions
         (action_id,incident_id,action_type,parameters_json,risk_level,status,requested_by,
          before_state_json,created_at)
         VALUES (?,?,?,?,?,?,?,?,?)""",
-        (action_id, incident_id, "increase_ledger_connection_pool", json.dumps(params),
-         "medium", "pending_approval", "demo-operator", json.dumps(before), now()))
-    return get_action(action_id)
+        (action_id, incident_id, spec["action_type"], json.dumps(params),
+         spec["risk"], "pending_approval", "demo-operator", json.dumps(before), now()))
+    action = get_action(action_id)
+    action["title"] = spec["title"]
+    return action
 
 def get_action(action_id):
     with get_connection() as conn:
@@ -59,6 +122,8 @@ def get_action(action_id):
     for key in ("parameters_json", "before_state_json", "after_state_json", "verification_json"):
         raw = item.pop(key)
         item[key.replace("_json","")] = json.loads(raw) if raw else None
+    scenario = (item.get("parameters") or {}).get("scenario")
+    item["title"] = REMEDIATION_CATALOG.get(scenario, {}).get("title", item["action_type"].replace("_", " "))
     return item
 
 def list_actions(incident_id):
@@ -96,50 +161,65 @@ def execute_action(action_id):
     if action["status"] != "approved":
         raise ValueError("Human approval is required before execution")
     params = action["parameters"]
-    # Strict allow-list and bound: no arbitrary commands or service mutations.
-    if (action["action_type"] != "increase_ledger_connection_pool"
-        or params.get("service_id") != "ledger-service"
-        or params.get("setting") != "max_connections"
-        or params.get("from") != 120 or params.get("to") != 160):
+    spec = REMEDIATION_CATALOG.get(params.get("scenario"))
+    if not spec or action["action_type"] != spec["action_type"]:
         raise ValueError("Action is not in the permitted remediation allow-list")
-    before = action["before_state"]
+    # Confirm the target service still reflects the same scenario before execution.
+    state = _state()
+    target = state.get(spec["service_id"])
+    if not target or target.get("scenario") != params.get("scenario"):
+        raise ValueError("Scenario state changed after approval. Reject this stale action and create a new plan.")
     ts = now()
-    # Simulate the change by writing fresh post-action telemetry.
+    after = {}
     with get_connection() as conn:
-        conn.execute("""INSERT INTO telemetry
-        (service_id,timestamp,cpu_percent,memory_percent,latency_ms,error_rate,
-         active_connections,max_connections,status,scenario)
-        VALUES (?,?,?,?,?,?,?,?,?,?)""",
-        ("ledger-service",ts,43,58,118,0.3,58,160,"healthy","remediation_simulation"))
-        conn.execute("""INSERT INTO telemetry
-        (service_id,timestamp,cpu_percent,memory_percent,latency_ms,error_rate,
-         active_connections,max_connections,status,scenario)
-        VALUES (?,?,?,?,?,?,?,?,?,?)""",
-        ("payments-api",ts,36,51,92,0.4,42,150,"healthy","remediation_simulation"))
+        for service_id, values in spec["recovery"].items():
+            cpu, memory, latency, error, active, maximum = values
+            status = "healthy" if error < 2 and latency < 500 and memory < 80 and cpu < 75 else "degraded"
+            conn.execute("""INSERT INTO telemetry
+                (service_id,timestamp,cpu_percent,memory_percent,latency_ms,error_rate,
+                 active_connections,max_connections,status,scenario)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (service_id,ts,cpu,memory,latency,error,active,maximum,status,"remediation_simulation"))
+            after[service_id] = {"cpu_percent":cpu,"memory_percent":memory,"latency_ms":latency,
+                                 "error_rate":error,"active_connections":active,"max_connections":maximum}
         conn.execute("""UPDATE remediation_actions SET status='executed',
                      after_state_json=?, executed_at=? WHERE action_id=?""",
-                     (json.dumps({"ledger_max_connections":160,"ledger_active_connections":58,
-                                  "ledger_latency_ms":118,"payments_error_rate":0.4}),ts,action_id))
+                     (json.dumps(after),ts,action_id))
     return get_action(action_id)
 
 def verify_action(action_id):
     action = get_action(action_id)
     if action["status"] != "executed":
         raise ValueError("Only executed actions can be verified")
+    params = action["parameters"]
+    spec = REMEDIATION_CATALOG.get(params.get("scenario"))
+    if not spec:
+        raise ValueError("No verification policy exists for this action")
     state = _state()
-    ledger = state.get("ledger-service", {})
-    payments = state.get("payments-api", {})
-    checks = {
-        "ledger_pool_below_capacity": ledger.get("active_connections", 999) < ledger.get("max_connections", 0),
-        "ledger_latency_below_500ms": ledger.get("latency_ms", 999999) < 500,
-        "payments_error_rate_below_5pct": payments.get("error_rate", 999) < 5,
-    }
-    recovered = all(checks.values())
-    result = {"verified": recovered, "checks": checks,
-              "observed": {"ledger_active_connections":ledger.get("active_connections"),
-                           "ledger_max_connections":ledger.get("max_connections"),
-                           "ledger_latency_ms":ledger.get("latency_ms"),
-                           "payments_error_rate":payments.get("error_rate")},
+    checks = {}
+    observed = {}
+    for service_id, values in spec["recovery"].items():
+        row = state.get(service_id, {})
+        observed[service_id] = {key:row.get(key) for key in ("cpu_percent","memory_percent","latency_ms","error_rate","active_connections","max_connections","scenario")}
+        if service_id == "ledger-service":
+            checks["ledger_memory_below_80pct"] = row.get("memory_percent",999) < 80
+            if params["scenario"] == "ledger_pool_saturation":
+                checks["ledger_pool_below_capacity"] = row.get("active_connections",999) < row.get("max_connections",0)
+                checks["ledger_latency_below_500ms"] = row.get("latency_ms",999999) < 500
+        if service_id == "payments-api":
+            checks["payments_latency_below_500ms"] = row.get("latency_ms",999999) < 500
+            checks["payments_error_rate_below_5pct"] = row.get("error_rate",999) < 5
+            checks["payments_cpu_below_90pct"] = row.get("cpu_percent",999) < 90
+        if service_id == "edge-gateway":
+            checks["gateway_latency_below_500ms"] = row.get("latency_ms",999999) < 500
+        if service_id == "fx-cache":
+            checks["fx_cache_error_below_5pct"] = row.get("error_rate",999) < 5
+        if service_id == "fx-service":
+            checks["fx_service_latency_below_500ms"] = row.get("latency_ms",999999) < 500
+    # Only evaluate checks relevant to this strategy.
+    checks = {key:checks.get(key,False) for key in spec["checks"]}
+    recovered = bool(checks) and all(checks.values())
+    result = {"verified": recovered, "checks": checks, "observed": observed,
               "note": "Synthetic post-remediation telemetry; verifies this demonstration only."}
     ts = now()
     with get_connection() as conn:

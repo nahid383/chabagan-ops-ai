@@ -318,3 +318,55 @@ footer span { color:#9aa4b3; }
 .scenario-inject { grid-column:2; justify-self:start; margin-top:3px; padding:8px 11px; font-size:10px; }
 .scenario-disclaimer { color:#8995a5; font-size:10px; margin:13px 0 0; }
 @media(max-width:760px) { .scenario-grid { grid-template-columns:1fr; } }
+
+/* Milestone 0–10 consolidation: real page navigation */
+.side-nav button {
+  display:flex; align-items:center; gap:13px; width:100%; padding:12px 13px;
+  color:#aab5c9; background:transparent; border:0; text-align:left;
+  font:inherit; font-size:13px; font-weight:500; border-radius:9px;
+  cursor:pointer; transition:background .15s,color .15s;
+}
+.side-nav button span { width:20px; text-align:center; color:#94a3b8; font-size:18px; flex:0 0 20px; }
+.side-nav button:hover { background:#121e36; color:#fff; }
+.side-nav button.active { color:#fff; background:#2563eb; box-shadow:0 5px 14px #2563eb30; }
+.side-nav button.active span { color:#fff; }
+.app-shell > [data-page] { display:none; }
+.app-shell[data-active-page="dashboard"] > [data-page~="dashboard"],
+.app-shell[data-active-page="incidents"] > [data-page~="incidents"],
+.app-shell[data-active-page="services"] > [data-page~="services"],
+.app-shell[data-active-page="topology"] > [data-page~="topology"],
+.app-shell[data-active-page="telemetry"] > [data-page~="telemetry"],
+.app-shell[data-active-page="analytics"] > [data-page~="analytics"],
+.app-shell[data-active-page="investigations"] > [data-page~="investigations"],
+.app-shell[data-active-page="scenario"] > [data-page~="scenario"],
+.app-shell[data-active-page="recovery"] > [data-page~="recovery"],
+.app-shell[data-active-page="audit"] > [data-page~="audit"],
+.app-shell[data-active-page="predictive"] > [data-page~="predictive"],
+.app-shell[data-active-page="correlations"] > [data-page~="correlations"] { display:block; }
+.app-shell[data-active-page="investigations"] #investigation > #recovery { display:none; }
+.app-shell[data-active-page="recovery"] #investigation > :not(#recovery) { display:none; }
+.app-shell[data-active-page="recovery"] #investigation { padding:0; border:0; background:transparent; box-shadow:none; }
+.app-shell[data-active-page="recovery"] #recovery { display:block; background:#fff; border:1px solid #e7ebf2; border-radius:13px; padding:22px; }
+.app-shell[data-active-page="investigations"] #investigation { display:block; }
+.app-shell[data-active-page="recovery"] #investigation { display:block; }
+@media(max-width:900px) {
+  .workspace { grid-template-columns:230px minmax(0,1fr); }
+  .sidebar { width:230px; }
+  .side-nav button { padding:10px 9px; font-size:12px; }
+  .app-shell { padding:24px 18px; }
+}
+@media(max-width:700px) {
+  .workspace { display:block; }
+  .sidebar { position:relative; width:100%; height:auto; max-height:none; padding:12px; }
+  .sidebar-brand { margin-bottom:10px; }
+  .sidebar-label,.sidebar-bottom { display:none; }
+  .side-nav { display:flex; overflow-x:auto; gap:6px; padding-bottom:4px; }
+  .side-nav button { width:auto; min-width:max-content; padding:9px 11px; }
+  .side-nav button span { width:auto; }
+  .main-column { margin-left:0; }
+  .topbar { padding:12px 16px; }
+  .topbar-right .operator-label { display:none; }
+  .app-shell { padding:18px 12px; }
+}
+
+.brand-button { width:100%; border:0; background:transparent; text-align:left; cursor:pointer; font:inherit; }

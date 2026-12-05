@@ -4,8 +4,6 @@ const API_BASE = 'http://127.0.0.1:8000';
 const pretty = (value) => value == null ? '—' : value;
 
 export default function App() {
-  const [autoRefresh, setAutoRefresh] = useState(true);
-  const [lastHistoryRefresh, setLastHistoryRefresh] = useState(null);
   const [overview, setOverview] = useState(null);
   const [services, setServices] = useState([]);
   const [incidents, setIncidents] = useState([]);
@@ -22,6 +20,9 @@ export default function App() {
   const [historyData, setHistoryData] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
+  const [lastHistoryRefresh, setLastHistoryRefresh] = useState(null);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [activePage, setActivePage] = useState('dashboard');
   const [anomalyData, setAnomalyData] = useState(null);
   const [anomalyError, setAnomalyError] = useState('');
   const [predictionData, setPredictionData] = useState(null);
@@ -33,6 +34,8 @@ export default function App() {
   const [correlationWindow, setCorrelationWindow] = useState(60);
   const [correlationError, setCorrelationError] = useState('');
   const [correlationLoading, setCorrelationLoading] = useState(false);
+  const [auditRecords, setAuditRecords] = useState([]);
+  const [auditError, setAuditError] = useState('');
 
   const loadData = useCallback(async () => {
     try {
@@ -130,7 +133,32 @@ export default function App() {
   }, [correlationWindow]);
 
   useEffect(() => { loadPredictions(); }, [loadPredictions, services.length]);
+  const loadAudit = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/audit?limit=200`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not load audit history');
+      setAuditRecords(data.records || []);
+      setAuditError('');
+    } catch (err) { setAuditError(err.message); }
+  }, []);
+
   useEffect(() => { loadCorrelations(); }, [loadCorrelations, services.length]);
+  useEffect(() => { loadAudit(); }, [loadAudit]);
+  useEffect(() => {
+    if (!autoRefresh) return undefined;
+    const timer = window.setInterval(() => {
+      loadData();
+      loadTelemetryHistory();
+      loadAnomalies();
+      loadPredictions();
+      loadCorrelations();
+      loadAudit();
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, loadData, loadTelemetryHistory, loadAnomalies, loadPredictions, loadCorrelations, loadAudit]);
+
+
 
   async function runScenario(scenario) {
     setBusy(true); setNotice(''); setError('');
@@ -143,6 +171,7 @@ export default function App() {
       setNotice(data.detection.detected ? `Incident detected: ${data.detection.probable_root_cause}` : data.detection.message);
       await loadData();
       await loadTelemetryHistory();
+      await loadAnomalies(); await loadPredictions(); await loadCorrelations();
       if (data.detection.incident_id) {
         const detail = await fetch(`${API_BASE}/api/incidents/${data.detection.incident_id}`);
         if (detail.ok) {
@@ -191,7 +220,7 @@ export default function App() {
     setRemediationBusy(true); setError(''); setNotice('');
     try {
       const action = await remediationRequest(`/api/incidents/${selected}/remediation/plan`);
-      await refreshRemediation(selected);
+      await refreshRemediation(selected); await loadAudit();
       setNotice(`Remediation plan ${action.action_id} created and awaits human approval.`);
     } catch (err) { setError(err.message); }
     finally { setRemediationBusy(false); }
@@ -202,7 +231,7 @@ export default function App() {
     try {
       await remediationRequest(`/api/remediation/actions/${actionId}/approve`,
         { approved_by: 'demo-operator', note: 'Approved from Operations Control Center' });
-      await refreshRemediation();
+      await refreshRemediation(); await loadAudit();
       setNotice('Remediation approved. Execution is now available.');
     } catch (err) { setError(err.message); }
     finally { setRemediationBusy(false); }
@@ -213,7 +242,7 @@ export default function App() {
     try {
       await remediationRequest(`/api/remediation/actions/${actionId}/reject`,
         { rejected_by: 'demo-operator', note: 'Rejected from Operations Control Center' });
-      await refreshRemediation();
+      await refreshRemediation(); await loadAudit();
       setNotice('Remediation rejected and recorded in the audit history.');
     } catch (err) { setError(err.message); }
     finally { setRemediationBusy(false); }
@@ -223,7 +252,7 @@ export default function App() {
     setRemediationBusy(true); setError(''); setNotice('');
     try {
       await remediationRequest(`/api/remediation/actions/${actionId}/execute`);
-      await refreshRemediation(); await loadData();
+      await refreshRemediation(); await loadData(); await loadAudit();
       setNotice('Approved action executed in the simulated environment. Verify recovery next.');
     } catch (err) { setError(err.message); }
     finally { setRemediationBusy(false); }
@@ -233,7 +262,7 @@ export default function App() {
     setRemediationBusy(true); setError(''); setNotice('');
     try {
       const action = await remediationRequest(`/api/remediation/actions/${actionId}/verify`);
-      await refreshRemediation(); await loadData();
+      await refreshRemediation(); await loadData(); await loadAudit();
       setNotice(action.status === 'verified'
         ? 'Recovery verified. All checks passed and the incident was marked resolved.'
         : 'Recovery verification failed. The incident remains open.');
@@ -249,6 +278,7 @@ export default function App() {
       setNotice('Simulation reset. All services are back to baseline telemetry.');
       await loadData();
       await loadTelemetryHistory();
+      await loadAnomalies(); await loadPredictions(); await loadCorrelations();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -265,21 +295,30 @@ export default function App() {
   return (
     <div className="workspace">
       <aside className="sidebar">
-        <a className="sidebar-brand" href="#dashboard">
+        <button type="button" className="sidebar-brand brand-button" onClick={() => setActivePage("dashboard")}>
           <span className="brand-mark">⌁</span>
           <span><strong>CHA-BAGAN</strong><small>OPS AI COMMAND CENTER</small></span>
-        </a>
+        </button>
         <p className="sidebar-label">MAIN MENU</p>
         <nav className="side-nav" aria-label="Main navigation">
-          <a className="active" href="#dashboard"><span>▦</span>Dashboard</a>
-          <a href="#incidents"><span>△</span>Incidents</a>
-          <a href="#services"><span>♧</span>Services</a>
-          <a href="#topology"><span>⌘</span>Service Topology</a>
-          <a href="#telemetry"><span>⌁</span>Telemetry</a>
-          <a href="#analytics"><span>▥</span>Performance Analytics</a>
-          <a href="#investigation"><span>✳</span>AI Investigations</a>
-          <a href="#recovery"><span>⬡</span>Recovery &amp; Approvals</a>
-          <a href="#audit"><span>◷</span>Audit History</a>
+          {[
+            ['dashboard','▦','Dashboard'],
+            ['incidents','△','Incidents'],
+            ['services','♧','Services'],
+            ['topology','⌘','Service Topology'],
+            ['telemetry','⌁','Telemetry'],
+            ['analytics','▥','Performance Analytics'],
+            ['investigations','✳','AI Investigations'],
+            ['scenario','⚗','Scenario Lab'],
+            ['recovery','⬡','Recovery & Approvals'],
+            ['audit','◷','Audit History'],
+            ['predictive','⌁','Predictive Intelligence'],
+            ['correlations','⤳','Incident Correlation'],
+          ].map(([id, icon, label]) => <button type="button" key={id}
+              className={activePage === id ? 'active' : ''}
+              onClick={() => setActivePage(id)}>
+              <span>{icon}</span>{label}
+          </button>)}
         </nav>
         <div className="sidebar-bottom">
           <div className="operator-mini"><span className="operator-avatar">OP</span><span><strong>Operator</strong><small>Site Reliability Engineer</small></span></div>
@@ -288,7 +327,7 @@ export default function App() {
       </aside>
       <div className="main-column">
         <header className="topbar">
-          <div className="topbar-title"><strong>Operations Center</strong><small>Monitor and manage your service mesh</small></div>
+          <div className="topbar-title"><strong>{({dashboard:'Operations Center',incidents:'Incident Management',services:'Service Inventory',topology:'Service Topology',telemetry:'Telemetry Monitor',analytics:'Performance Analytics',investigations:'AI Investigations',scenario:'Scenario Lab',recovery:'Recovery & Approvals',audit:'Audit History',predictive:'Predictive Intelligence',correlations:'Incident Correlation'})[activePage]}</strong><small>Monitor and manage your service mesh</small></div>
           <div className="topbar-right">
             <span className="environment-pill"><i />Simulation</span>
             <span className="connection"><i />{apiStatus}</span>
@@ -296,20 +335,20 @@ export default function App() {
             <span className="operator-label"><strong>Operator</strong><small>Site Reliability Engineer</small></span>
           </div>
         </header>
-      <main className="app-shell">
-      <section className="intro" id="dashboard">
+      <main className="app-shell" data-active-page={activePage}>
+      <section className="intro" id="dashboard" data-page="dashboard">
         <p className="eyebrow">OPERATIONS CONTROL CENTER · AI INCIDENT COMMANDER</p>
         <h2>Service operations overview</h2>
         <p>Simulate service telemetry, detect failures and inspect evidence based incident attribution.</p>
       </section>
       {notice && <div className="notice">{notice}</div>}
       {error && <div className="alert">{error}</div>}
-      <section className="metric-grid">
+      <section className="metric-grid" data-page="dashboard">
         <article className="metric-card"><span>Monitored services</span><strong>{pretty(overview?.service_count)}</strong><small>Fictional local environment</small></article>
         <article className="metric-card"><span>Active incidents</span><strong>{pretty(overview?.active_incidents)}</strong><small className="warning-text">Requires investigation</small></article>
         <article className="metric-card"><span>Healthy services</span><strong>{pretty(overview?.healthy_services)}</strong><small>Latest telemetry snapshot</small></article>
       </section>
-      <section className="panel anomaly-panel" id="anomalies">
+      <section className="panel anomaly-panel" id="anomalies" data-page="dashboard">
         <div className="panel-heading">
           <div><p className="eyebrow">ANOMALY INTELLIGENCE</p><h3>Cross-service anomaly findings</h3>
             <p className="muted">Explainable threshold checks across the latest recorded service metrics.</p></div>
@@ -336,7 +375,7 @@ export default function App() {
           <p className="anomaly-footnote">{anomalyData.method} · {anomalyData.data_source}</p>
         </>}
       </section>
-      <section className="panel correlation-panel" id="correlations">
+      <section className="panel correlation-panel" id="correlations" data-page="correlations">
         <div className="panel-heading predictive-heading">
           <div><p className="eyebrow">INCIDENT INTELLIGENCE</p><h3>Correlated incidents and service impact</h3>
             <p className="muted">Group related symptoms using service dependencies and telemetry evidence.</p></div>
@@ -386,7 +425,7 @@ export default function App() {
           <p className="anomaly-footnote">{correlationData.method} Correlation is not causal proof.</p>
         </>}
       </section>
-      <section className="panel predictive-panel" id="predictive">
+      <section className="panel predictive-panel" id="predictive" data-page="predictive">
         <div className="panel-heading predictive-heading">
           <div><p className="eyebrow">PREDICTIVE INTELLIGENCE</p><h3>Early warning and service risk</h3>
             <p className="muted">Trend-based risk indicators from recorded telemetry history.</p></div>
@@ -439,7 +478,7 @@ export default function App() {
           <p className="anomaly-footnote">{predictionData.method} {predictionData.score_note}</p>
         </>}
       </section>
-      <section className="panel analytics-panel" id="analytics">
+      <section className="panel analytics-panel" id="analytics" data-page="analytics">
         <div className="panel-heading analytics-heading">
           <div>
             <p className="eyebrow">HISTORICAL TELEMETRY</p>
@@ -482,7 +521,7 @@ export default function App() {
             </div>
           : <TelemetryCharts rows={historyData} selectedService={historyService} />}
       </section>
-      <section className="panel action-panel scenario-library" id="scenario">
+      <section className="panel action-panel scenario-library" id="scenario" data-page="scenario">
         <div className="panel-heading">
           <div><p className="eyebrow">SCENARIO LAB</p><h3>Inject an operational incident</h3>
             <p className="muted">Choose a controlled synthetic failure to test detection, investigation, correlation and remediation workflows.</p></div>
@@ -507,31 +546,32 @@ export default function App() {
         </div>
         <p className="scenario-disclaimer">All scenarios generate synthetic telemetry and demonstration incidents. They do not affect real infrastructure.</p>
       </section>
-      <section className="panel">
+      <section className="panel" id="services" data-page="services">
         <div className="panel-heading"><div><p className="eyebrow">SERVICE INVENTORY</p><h3>Eight monitored services</h3></div><span className="subtle-label">Synthetic telemetry</span></div>
         <div className="table-wrap"><table><thead><tr><th>Service</th><th>Status</th><th>Latency</th><th>Error rate</th><th>Connections</th></tr></thead><tbody>
           {services.map(s => <tr key={s.service_id}><td><strong>{s.display_name}</strong><small className="cell-sub">{s.service_id}</small></td><td><span className={`service-status ${s.telemetry?.status || 'unknown'}`}>{s.telemetry?.status || 'unknown'}</span></td><td>{s.telemetry?.latency_ms ?? '—'} ms</td><td>{s.telemetry?.error_rate ?? '—'}%</td><td>{s.telemetry ? `${s.telemetry.active_connections}/${s.telemetry.max_connections}` : '—'}</td></tr>)}
         </tbody></table></div>
       </section>
-      <section className="panel" id="topology">
+      <section className="panel" id="topology" data-page="topology">
         <div className="panel-heading">
           <div><p className="eyebrow">DEPENDENCY MAP</p><h3>Service topology</h3></div>
           <span className="subtle-label">Declared service dependencies</span>
         </div>
         <ServiceTopology services={services} />
       </section>
-      <section className="panel" id="telemetry">
+      <section className="panel" id="telemetry" data-page="telemetry">
         <div className="panel-heading">
           <div><p className="eyebrow">TELEMETRY SNAPSHOT</p><h3>Service performance indicators</h3></div>
           <span className="subtle-label">Latest recorded values · synthetic data</span>
         </div>
         <TelemetryOverview services={services} />
       </section>
-      <section className="panel" id="incidents">
+      <section className="panel" id="incidents" data-page="incidents">
         <div className="panel-heading"><div><p className="eyebrow">DETECTION RESULTS</p><h3>Incidents</h3></div><span className="subtle-label">Persisted in SQLite</span></div>
-        {incidents.length ? incidents.map(i => <button className="incident-row" key={i.incident_id} onClick={() => openIncident(i.incident_id)}><span><strong>{i.title}</strong><small>{i.incident_id} · {i.affected_service}</small></span><span className="status-pill">{i.severity} · {i.status}</span></button>) : <p className="muted empty-state">No incidents detected. Run the ledger incident simulation to test detection.</p>}
+        {incidents.length ? incidents.map(i => <button className="incident-row" key={i.incident_id} onClick={() => openIncident(i.incident_id)}><span><strong>{i.title}</strong><small>{i.incident_id} · {i.affected_service}</small></span><span className="status-pill">{i.severity} · {i.status}</span></button>) : <p className="muted empty-state">No incidents detected. Open Scenario Lab to inject a synthetic incident.</p>}
       </section>
-      {selectedDetail && <section className="panel" id="investigation">
+      {!selectedDetail && ['investigations','recovery'].includes(activePage) && <section className="panel" data-page="investigations recovery"><h3>No incident selected</h3><p className="muted">Open an incident from the Incidents page to investigate it or prepare a recovery plan.</p><button className="secondary-button" onClick={() => setActivePage('incidents')}>Open incidents</button></section>}
+      {selectedDetail && <section className="panel" id="investigation" data-page="investigations recovery">
         <div className="panel-heading"><div><p className="eyebrow">INCIDENT INVESTIGATION</p><h3>{selectedDetail.incident.title}</h3></div><span className="status-pill">{selectedDetail.incident.severity}</span></div>
         <p className="root-cause"><strong>Rule-based probable root cause:</strong> {selectedDetail.incident.probable_root_cause}</p>
         <p className="muted">{selectedDetail.incident.summary}</p>
@@ -539,7 +579,7 @@ export default function App() {
         {selectedDetail.evidence.map(e => <div className="evidence-item" key={e.evidence_id}><strong>Evidence #{e.evidence_id} · {e.service_id} · {e.evidence_type}</strong><p>{e.observation}</p><small>Measured: {e.measured_value} · Threshold: {e.threshold_value}</small></div>)}
         <div className="analysis-action"><div><h4>AI-assisted root cause analysis</h4><p className="muted">Analyzes telemetry, the scenario's configuration change and commit metadata. It does not execute remediation.</p></div><button className="primary-button" disabled={analysisBusy} onClick={analyzeSelectedIncident}>{analysisBusy ? 'Analyzing…' : '✦ Analyze with AI'}</button></div>
         {selectedDetail.latest_analysis && <AnalysisPanel result={selectedDetail.latest_analysis} />}
-        <section className="remediation-section" id="recovery">
+        <section className="remediation-section" id="recovery" data-page="recovery">
           <div className="analysis-action">
             <div>
               <p className="eyebrow">HUMAN-IN-THE-LOOP RESPONSE</p>
@@ -557,9 +597,12 @@ export default function App() {
                 onExecute={executeRemediation} onVerify={verifyRemediation} />)}
         </section>
       </section>}
-      <section className="panel audit-anchor" id="audit">
-        <div className="panel-heading"><div><p className="eyebrow">AUDIT &amp; GOVERNANCE</p><h3>Action history</h3></div><span className="subtle-label">Persisted remediation records</span></div>
-        {remediationActions.length ? <p className="muted">Open the remediation action's audit details in the recovery section to inspect approval, execution and verification timestamps.</p> : <p className="muted">No remediation actions recorded for the selected incident yet.</p>}
+      <section className="panel audit-anchor" id="audit" data-page="audit">
+        <div className="panel-heading"><div><p className="eyebrow">AUDIT &amp; GOVERNANCE</p><h3>Action history</h3><p className="muted">Persisted approval, execution and verification events across incidents.</p></div><button className="secondary-button" onClick={loadAudit}>Refresh history</button></div>
+        {auditError && <div className="alert">{auditError}</div>}
+        {auditRecords.length ? <div className="table-wrap"><table><thead><tr><th>Action</th><th>Incident</th><th>Risk</th><th>Status</th><th>Requested</th><th>Approved</th><th>Executed</th><th>Verified</th></tr></thead><tbody>
+          {auditRecords.map(record => <tr key={record.action_id}><td><strong>{record.action_type.replaceAll('_',' ')}</strong><small className="cell-sub">{record.action_id}</small></td><td>{record.incident_id}</td><td>{record.risk_level}</td><td><span className="status-pill">{record.status}</span></td><td>{record.created_at ? new Date(record.created_at).toLocaleString() : '—'}</td><td>{record.approved_at ? new Date(record.approved_at).toLocaleString() : '—'}</td><td>{record.executed_at ? new Date(record.executed_at).toLocaleString() : '—'}</td><td>{record.verified_at ? new Date(record.verified_at).toLocaleString() : '—'}</td></tr>)}
+        </tbody></table></div> : <p className="muted empty-state">No remediation actions have been recorded yet.</p>}
       </section>
       <footer>CHA-BAGAN OPS AI <span>Simulation environment · AI investigation and human-approved remediation</span></footer>
       </main>
@@ -573,13 +616,13 @@ export default function App() {
 function RemediationCard({ action, busy, onApprove, onReject, onExecute, onVerify }) {
   return <article className="remediation-card">
     <div className="remediation-card-head">
-      <div><span className="eyebrow">ACTION {action.action_id}</span><h4>Increase ledger connection pool</h4></div>
+      <div><span className="eyebrow">ACTION {action.action_id}</span><h4>{action.title || (action.action_type || 'Remediation action').replaceAll('_',' ')}</h4></div>
       <span className={`remediation-status ${action.status}`}>{(action.status || '').replaceAll('_',' ')}</span>
     </div>
     <div className="remediation-grid">
       <div><small>Service</small><strong>{action.parameters?.service_id || 'ledger-service'}</strong></div>
-      <div><small>Current maximum</small><strong>{action.parameters?.from ?? '—'}</strong></div>
-      <div><small>Proposed maximum</small><strong>{action.parameters?.to ?? '—'}</strong></div>
+      <div><small>Current setting</small><strong>{action.parameters?.from ?? '—'}</strong></div>
+      <div><small>Proposed setting</small><strong>{action.parameters?.to ?? '—'}</strong></div>
       <div><small>Risk</small><strong>{action.risk_level}</strong></div>
     </div>
     <p className="muted">This action changes only the fictional local simulation. No production infrastructure is connected.</p>

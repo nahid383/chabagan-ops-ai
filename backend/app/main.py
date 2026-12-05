@@ -85,6 +85,21 @@ def overview():
             "degraded_services": sum(1 for x in telemetry if x["status"] == "degraded"),
             "critical_services": sum(1 for x in telemetry if x["status"] == "critical")}
 
+@app.get("/api/audit")
+def audit_history(limit: int = 100):
+    limit = max(1, min(limit, 500))
+    with get_connection() as conn:
+        rows = conn.execute("""SELECT action_id, incident_id, action_type, risk_level, status,
+            requested_by, approved_by, approval_note, created_at, approved_at, executed_at,
+            verified_at, verification_json
+            FROM remediation_actions ORDER BY created_at DESC LIMIT ?""", (limit,)).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["verification"] = json.loads(item.pop("verification_json")) if item.get("verification_json") else None
+        result.append(item)
+    return {"records": result, "count": len(result)}
+
 @app.get("/api/services")
 def services():
     telemetry = {x["service_id"]: x for x in latest_telemetry()}
@@ -226,6 +241,7 @@ def get_change_context(incident_id: str):
 def reset_simulation():
     with get_connection() as conn:
         conn.execute("DELETE FROM analysis_runs")
+        conn.execute("DELETE FROM remediation_actions")
         conn.execute("DELETE FROM evidence")
         conn.execute("DELETE FROM incidents")
         conn.execute("DELETE FROM config_changes")

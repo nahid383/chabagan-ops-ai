@@ -1,10 +1,11 @@
-import React from "react";
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 
 const API_BASE = 'http://127.0.0.1:8000';
 const pretty = (value) => value == null ? '—' : value;
 
 export default function App() {
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastHistoryRefresh, setLastHistoryRefresh] = useState(null);
   const [overview, setOverview] = useState(null);
   const [services, setServices] = useState([]);
   const [incidents, setIncidents] = useState([]);
@@ -21,10 +22,17 @@ export default function App() {
   const [historyData, setHistoryData] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
-  const [autoRefresh, setAutoRefresh] = useState(true);
-  const [lastHistoryRefresh, setLastHistoryRefresh] = useState(null);
   const [anomalyData, setAnomalyData] = useState(null);
   const [anomalyError, setAnomalyError] = useState('');
+  const [predictionData, setPredictionData] = useState(null);
+  const [predictionHours, setPredictionHours] = useState(6);
+  const [predictionService, setPredictionService] = useState('all');
+  const [predictionError, setPredictionError] = useState('');
+  const [predictionLoading, setPredictionLoading] = useState(false);
+  const [correlationData, setCorrelationData] = useState(null);
+  const [correlationWindow, setCorrelationWindow] = useState(60);
+  const [correlationError, setCorrelationError] = useState('');
+  const [correlationLoading, setCorrelationLoading] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -67,14 +75,10 @@ export default function App() {
       const params = new URLSearchParams({ hours: String(historyHours) });
       if (historyService !== 'all') params.set('service_id', historyService);
       const response = await fetch(`${API_BASE}/api/telemetry/history?${params.toString()}`);
-     const data = await response.json();
-
-if (!response.ok) {
-    throw new Error(data.detail || 'Could not load telemetry history');
-}
-
-setHistoryData(data.points || []);
-setLastHistoryRefresh(new Date());
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not load telemetry history');
+      setHistoryData(data.points || []);
+      setLastHistoryRefresh(new Date());
     } catch (err) {
       setHistoryError(err.message);
       setHistoryData([]);
@@ -94,18 +98,39 @@ setLastHistoryRefresh(new Date());
   }, []);
 
   useEffect(() => { loadTelemetryHistory(); }, [loadTelemetryHistory, services.length]);
+  const loadPredictions = useCallback(async () => {
+    setPredictionLoading(true);
+    setPredictionError('');
+    try {
+      const params = new URLSearchParams({ hours: String(predictionHours) });
+      if (predictionService !== 'all') params.set('service_id', predictionService);
+      const response = await fetch(`${API_BASE}/api/predictions/risk?${params.toString()}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not load predictive risk');
+      setPredictionData(data);
+    } catch (err) {
+      setPredictionError(err.message);
+      setPredictionData(null);
+    } finally { setPredictionLoading(false); }
+  }, [predictionHours, predictionService]);
+
   useEffect(() => { loadAnomalies(); }, [loadAnomalies, services.length]);
+  const loadCorrelations = useCallback(async () => {
+    setCorrelationLoading(true);
+    setCorrelationError('');
+    try {
+      const response = await fetch(`${API_BASE}/api/incidents/correlations?window_minutes=${correlationWindow}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not load incident correlations');
+      setCorrelationData(data);
+    } catch (err) {
+      setCorrelationError(err.message);
+      setCorrelationData(null);
+    } finally { setCorrelationLoading(false); }
+  }, [correlationWindow]);
 
-  // Refresh historical telemetry every 30 seconds while auto-refresh is enabled.
-  useEffect(() => {
-    if (!autoRefresh) return undefined;
-
-    const intervalId = setInterval(() => {
-      loadTelemetryHistory();
-    }, 30000);
-
-    return () => clearInterval(intervalId);
-  }, [autoRefresh, loadTelemetryHistory]);
+  useEffect(() => { loadPredictions(); }, [loadPredictions, services.length]);
+  useEffect(() => { loadCorrelations(); }, [loadCorrelations, services.length]);
 
   async function runScenario(scenario) {
     setBusy(true); setNotice(''); setError('');
@@ -311,6 +336,109 @@ setLastHistoryRefresh(new Date());
           <p className="anomaly-footnote">{anomalyData.method} · {anomalyData.data_source}</p>
         </>}
       </section>
+      <section className="panel correlation-panel" id="correlations">
+        <div className="panel-heading predictive-heading">
+          <div><p className="eyebrow">INCIDENT INTELLIGENCE</p><h3>Correlated incidents and service impact</h3>
+            <p className="muted">Group related symptoms using service dependencies and telemetry evidence.</p></div>
+          <div className="chart-filters">
+            <label>Correlation window
+              <select value={correlationWindow} onChange={e => setCorrelationWindow(Number(e.target.value))}>
+                <option value={15}>15 minutes</option><option value={30}>30 minutes</option>
+                <option value={60}>1 hour</option><option value={180}>3 hours</option><option value={360}>6 hours</option>
+              </select>
+            </label>
+            <button className="secondary-button" onClick={loadCorrelations} disabled={correlationLoading}>
+              {correlationLoading ? 'Analyzing…' : 'Refresh groups'}
+            </button>
+          </div>
+        </div>
+        {correlationError && <div className="alert">{correlationError}</div>}
+        {correlationData && <>
+          <div className="anomaly-summary">
+            <div><strong>{correlationData.active_incident_count}</strong><span>Active incidents</span></div>
+            <div><strong>{correlationData.correlation_group_count}</strong><span>Correlation groups</span></div>
+            <div><strong>{correlationData.groups.reduce((n,g)=>n+g.potentially_impacted_services.length,0)}</strong><span>Potentially impacted services</span></div>
+            <div><strong>{correlationData.ungrouped_incidents.length}</strong><span>Ungrouped incidents</span></div>
+          </div>
+          {correlationData.groups.length ? <div className="correlation-groups">
+            {correlationData.groups.map(group => <article className="correlation-card" key={group.group_id}>
+              <div className="correlation-card-head">
+                <div><small>{group.group_id}</small><strong>{group.root_service_name}</strong><span>Candidate root service</span></div>
+                <span className={`prediction-status ${group.severity === 'critical' ? 'critical' : group.severity === 'warning' ? 'watch' : 'low'}`}>{group.severity}</span>
+              </div>
+              <div className="correlation-flow">
+                <div className="correlation-node root"><strong>{group.root_service_name}</strong><small>{group.root_evidence.length} root metric findings</small></div>
+                <div className="correlation-arrow">Potential downstream impact ↓</div>
+                {group.potentially_impacted_services.length ? group.potentially_impacted_services.map(service =>
+                  <div className={`correlation-node ${service.has_anomaly ? 'affected' : ''}`} key={service.service_id}>
+                    <strong>{service.name}</strong><small>{service.has_anomaly ? `${service.anomalies.length} anomaly findings` : 'Dependency only · no current anomaly'}</small>
+                  </div>) : <p className="muted">No downstream services declared.</p>}
+              </div>
+              {group.related_incidents.length > 0 && <div className="correlation-incidents"><strong>Related active incidents</strong>
+                {group.related_incidents.map(item => <div key={item.incident_id}><span>{item.incident_id}</span> {item.title} <small>{item.severity} · {item.status}</small></div>)}
+              </div>}
+              <p className="correlation-warning">{group.causality_warning}</p>
+            </article>)}
+          </div> : <div className="chart-empty"><strong>No correlation groups found</strong><p>Inject a scenario or wait for telemetry anomalies. Groups are created only when dependency and evidence conditions support a relationship.</p></div>}
+          {correlationData.ungrouped_incidents.length > 0 && <details className="prediction-insufficient"><summary>Ungrouped active incidents ({correlationData.ungrouped_incidents.length})</summary>
+            {correlationData.ungrouped_incidents.map(item => <p key={item.incident_id}>{item.incident_id} · {item.title}</p>)}
+          </details>}
+          <p className="anomaly-footnote">{correlationData.method} Correlation is not causal proof.</p>
+        </>}
+      </section>
+      <section className="panel predictive-panel" id="predictive">
+        <div className="panel-heading predictive-heading">
+          <div><p className="eyebrow">PREDICTIVE INTELLIGENCE</p><h3>Early warning and service risk</h3>
+            <p className="muted">Trend-based risk indicators from recorded telemetry history.</p></div>
+          <div className="chart-filters">
+            <label>Service
+              <select value={predictionService} onChange={e => setPredictionService(e.target.value)}>
+                <option value="all">All services</option>
+                {services.map(service => <option key={service.service_id} value={service.service_id}>{service.display_name}</option>)}
+              </select>
+            </label>
+            <label>History window
+              <select value={predictionHours} onChange={e => setPredictionHours(Number(e.target.value))}>
+                <option value={1}>1 hour</option><option value={6}>6 hours</option>
+                <option value={24}>24 hours</option><option value={168}>7 days</option>
+              </select>
+            </label>
+            <button className="secondary-button" onClick={loadPredictions} disabled={predictionLoading}>
+              {predictionLoading ? 'Analyzing…' : 'Refresh risk'}
+            </button>
+          </div>
+        </div>
+        {predictionError && <div className="alert">{predictionError}</div>}
+        {predictionData && <>
+          <div className="anomaly-summary predictive-summary">
+            <div><strong>{predictionData.services_analyzed}</strong><span>Services analyzed</span></div>
+            <div><strong>{predictionData.predictions.filter(x => x.overall_risk === 'critical').length}</strong><span>Critical now</span></div>
+            <div><strong>{predictionData.predictions.filter(x => x.overall_risk === 'elevated').length}</strong><span>Elevated risk</span></div>
+            <div><strong>{predictionData.insufficient_data.length}</strong><span>Need more history</span></div>
+          </div>
+          {predictionData.predictions.length ? <div className="prediction-list">
+            {predictionData.predictions.map(item => <article className="prediction-card" key={item.service_id}>
+              <div className="prediction-card-head">
+                <div><strong>{item.service_name}</strong><small>{item.samples} snapshots · {item.rising_metrics} rising metrics</small></div>
+                <span className={`prediction-status ${item.overall_risk}`}>{item.overall_risk.replace('_',' ')}</span>
+                <div className="prediction-score"><strong>{item.risk_score}</strong><small>Risk score / 100</small></div>
+              </div>
+              <div className="prediction-metrics">
+                {item.metrics.map(metric => <div className="prediction-metric" key={metric.metric}>
+                  <div><strong>{metric.label}</strong><span>{metric.current} {metric.unit}</span></div>
+                  <div className="prediction-track"><span className={metric.status === 'critical_now' ? 'critical' : metric.status === 'warning_now' || metric.status === 'early_warning' ? 'warning' : ''} style={{width:`${Math.min(100,metric.risk_score)}%`}} /></div>
+                  <small>{metric.direction} · {metric.estimated_minutes_to_warning == null ? 'No ETA available' : `~${metric.estimated_minutes_to_warning} min to warning threshold`}</small>
+                </div>)}
+              </div>
+              <p className="prediction-interpretation">{item.interpretation}</p>
+            </article>)}
+          </div> : <div className="chart-empty"><strong>More telemetry history is needed</strong><p>Leave automatic collection running until at least three snapshots spanning 15 seconds are available for each service.</p></div>}
+          {predictionData.insufficient_data.length > 0 && <details className="prediction-insufficient"><summary>Services with insufficient history ({predictionData.insufficient_data.length})</summary>
+            {predictionData.insufficient_data.map(x => <p key={x.service_id}>{x.service_name}: {x.message} ({x.samples} samples)</p>)}
+          </details>}
+          <p className="anomaly-footnote">{predictionData.method} {predictionData.score_note}</p>
+        </>}
+      </section>
       <section className="panel analytics-panel" id="analytics">
         <div className="panel-heading analytics-heading">
           <div>
@@ -354,12 +482,30 @@ setLastHistoryRefresh(new Date());
             </div>
           : <TelemetryCharts rows={historyData} selectedService={historyService} />}
       </section>
-      <section className="panel action-panel" id="scenario">
-        <div><p className="eyebrow">CONTROLLED SCENARIO</p><h3>Run an incident simulation</h3><p className="muted">Inject synthetic ledger connection pool saturation and check whether the rules detect the downstream payment failures.</p></div>
-        <div className="actions">
-          <button className="primary-button" disabled={busy} onClick={() => runScenario('ledger_pool_saturation')}>{busy ? 'Running…' : 'Inject ledger incident'}</button>
+      <section className="panel action-panel scenario-library" id="scenario">
+        <div className="panel-heading">
+          <div><p className="eyebrow">SCENARIO LAB</p><h3>Inject an operational incident</h3>
+            <p className="muted">Choose a controlled synthetic failure to test detection, investigation, correlation and remediation workflows.</p></div>
           <button className="secondary-button" disabled={busy} onClick={resetScenario}>Reset to baseline</button>
         </div>
+        <div className="scenario-grid">
+          {[
+            {id:'ledger_pool_saturation',name:'Database pool saturation',service:'Ledger Service',detail:'Exhausted connections and downstream payment failures',icon:'▤'},
+            {id:'api_latency_spike',name:'API latency spike',service:'Payments API',detail:'Slow request processing and degraded response times',icon:'◷'},
+            {id:'memory_pressure',name:'Memory pressure',service:'Ledger Service',detail:'Critical memory utilization and instability risk',icon:'▥'},
+            {id:'cpu_overload',name:'CPU overload',service:'Payments API',detail:'Processor saturation and increased latency',icon:'⌁'},
+            {id:'network_degradation',name:'Network degradation',service:'Edge Gateway',detail:'Elevated communication latency across services',icon:'⇄'},
+            {id:'cache_failure',name:'Cache failure',service:'FX Cache',detail:'Cache errors and downstream FX service degradation',icon:'▦'},
+            {id:'deployment_regression',name:'Deployment regression',service:'Payments API',detail:'Synthetic release associated with increased errors',icon:'↗'},
+          ].map(item => <article className="scenario-tile" key={item.id}>
+            <div className="scenario-tile-icon">{item.icon}</div>
+            <div className="scenario-tile-copy"><strong>{item.name}</strong><small>{item.service}</small><p>{item.detail}</p></div>
+            <button className="primary-button scenario-inject" disabled={busy} onClick={() => runScenario(item.id)}>
+              {busy ? 'Injecting…' : 'Inject scenario'}
+            </button>
+          </article>)}
+        </div>
+        <p className="scenario-disclaimer">All scenarios generate synthetic telemetry and demonstration incidents. They do not affect real infrastructure.</p>
       </section>
       <section className="panel">
         <div className="panel-heading"><div><p className="eyebrow">SERVICE INVENTORY</p><h3>Eight monitored services</h3></div><span className="subtle-label">Synthetic telemetry</span></div>

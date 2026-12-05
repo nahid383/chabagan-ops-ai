@@ -10,6 +10,8 @@ from .simulator import record_snapshot, latest_telemetry, record_current_state_s
 from .detection import run_detection
 from .anomaly_engine import analyze_latest_anomalies
 from .predictive_engine import analyze_predictive_risk
+from .correlation_engine import build_incident_correlations
+from .scenario_engine import list_scenarios, inject_scenario
 from .change_fixtures import seed_scenario_history
 from .analysis_engine import analyze_incident, latest_analysis
 from .remediation import create_plan, get_action, list_actions, approve_action, reject_action, execute_action, verify_action
@@ -106,6 +108,13 @@ def telemetry():
 def latest_anomalies():
     return analyze_latest_anomalies()
 
+@app.get("/api/incidents/correlations")
+def incident_correlations(window_minutes: int = 60):
+    try:
+        return build_incident_correlations(window_minutes=window_minutes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
 @app.get("/api/predictions/risk")
 def predictive_risk(hours: int = 6, service_id: str | None = None):
     try:
@@ -162,14 +171,19 @@ def incident_detail(incident_id: str):
 class SimulationRequest(BaseModel):
     scenario: str = "ledger_pool_saturation"
 
+@app.get("/api/simulation/scenarios")
+def simulation_scenarios():
+    return {"scenarios": list_scenarios(), "data_source": "synthetic_scenario_catalog"}
+
 @app.post("/api/simulation/trigger")
 def trigger_simulation(request: SimulationRequest):
-    if request.scenario not in {"baseline", "ledger_pool_saturation"}:
-        raise HTTPException(status_code=400, detail="Unsupported scenario")
-    snapshot = record_snapshot(request.scenario)
-    seed_scenario_history(request.scenario)
-    detection = run_detection()
-    return {"simulation": snapshot, "detection": detection}
+    try:
+        result = inject_scenario(request.scenario)
+        if request.scenario == "ledger_pool_saturation":
+            seed_scenario_history(request.scenario)
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 @app.post("/api/detection/run")
 def detect():

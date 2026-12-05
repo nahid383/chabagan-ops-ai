@@ -26,6 +26,18 @@ def record_snapshot(scenario="baseline"):
                     cpu, memory, latency, error, active, maximum = 71, 68, 1420, 14.2, 92, 150
                 elif service_id == "edge-gateway":
                     cpu, memory, latency, error, active, maximum = 43, 45, 510, 3.1, 28, 100
+            elif scenario == "api_latency_spike" and service_id in ("payments-api", "edge-gateway"):
+                cpu, memory, latency, error, active, maximum = 68, 62, 1250, 3.8, 76, 150
+            elif scenario == "memory_pressure" and service_id == "ledger-service":
+                cpu, memory, latency, error, active, maximum = 72, 97, 780, 2.8, 88, 120
+            elif scenario == "cpu_overload" and service_id == "payments-api":
+                cpu, memory, latency, error, active, maximum = 97, 73, 920, 3.2, 105, 150
+            elif scenario == "network_degradation" and service_id in ("edge-gateway", "payments-api", "ledger-service"):
+                cpu, memory, latency, error, active, maximum = 54, 58, 1150, 2.6, 62, 150
+            elif scenario == "cache_failure" and service_id in ("fx-cache", "fx-service"):
+                cpu, memory, latency, error, active, maximum = (86, 76, 980, 6.4, 95, 100) if service_id == "fx-cache" else (61, 59, 690, 2.4, 46, 80)
+            elif scenario == "deployment_regression" and service_id in ("payments-api", "ledger-service"):
+                cpu, memory, latency, error, active, maximum = (76, 70, 1320, 9.1, 110, 150) if service_id == "payments-api" else (62, 60, 610, 2.1, 72, 120)
             status = "critical" if error >= 5 or (maximum and active / maximum >= 0.95) else ("degraded" if error >= 2 or latency >= 500 else "healthy")
             conn.execute("""INSERT INTO telemetry
                 (service_id, timestamp, cpu_percent, memory_percent, latency_ms, error_rate,
@@ -46,7 +58,7 @@ def record_current_state_snapshot():
     """Record one periodic sample matching the current simulated incident state."""
     with get_connection() as conn:
         active_incident = conn.execute(
-            """SELECT incident_id FROM incidents
+            """SELECT incident_id, scenario FROM incidents
                WHERE status NOT IN ('resolved', 'closed')
                ORDER BY created_at DESC LIMIT 1"""
         ).fetchone()
@@ -59,5 +71,5 @@ def record_current_state_snapshot():
                    ORDER BY created_at DESC LIMIT 1""",
                 (active_incident["incident_id"],)
             ).fetchone()
-            scenario = "remediation_simulation" if latest_action and latest_action["status"] in ("executed", "verified") else "ledger_pool_saturation"
+            scenario = "remediation_simulation" if latest_action and latest_action["status"] in ("executed", "verified") else active_incident["scenario"]
     return record_snapshot(scenario)

@@ -9,6 +9,7 @@ from .seed import seed_services
 from .simulator import record_snapshot, latest_telemetry, record_current_state_snapshot
 from .detection import run_detection
 from .anomaly_engine import analyze_latest_anomalies
+from .predictive_engine import analyze_predictive_risk
 from .change_fixtures import seed_scenario_history
 from .analysis_engine import analyze_incident, latest_analysis
 from .remediation import create_plan, get_action, list_actions, approve_action, reject_action, execute_action, verify_action
@@ -104,6 +105,13 @@ def telemetry():
 @app.get("/api/anomalies/latest")
 def latest_anomalies():
     return analyze_latest_anomalies()
+
+@app.get("/api/predictions/risk")
+def predictive_risk(hours: int = 6, service_id: str | None = None):
+    try:
+        return analyze_predictive_risk(hours=hours, service_id=service_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/telemetry/history")

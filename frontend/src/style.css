@@ -247,3 +247,37 @@ footer span { color:#9aa4b3; }
  .anomaly-row { flex-wrap:wrap; }
  .anomaly-value { margin-left:auto; }
 }
+
+/* Milestone 8: trend-based predictive risk cards */
+.predictive-heading { align-items:flex-start; gap:18px; flex-wrap:wrap; }
+.predictive-summary { margin-top:16px; }
+.prediction-list { display:flex; flex-direction:column; gap:12px; }
+.prediction-card { border:1px solid #e5eaf1; border-radius:12px; background:#fff; padding:15px; }
+.prediction-card-head { display:flex; align-items:center; gap:16px; }
+.prediction-card-head > div:first-child { display:flex; flex-direction:column; gap:4px; flex:1; }
+.prediction-card-head strong { color:#263449; font-size:13px; }
+.prediction-card-head small { color:#8793a3; font-size:10px; }
+.prediction-status { border-radius:20px; padding:5px 9px; font-size:9px; text-transform:uppercase; font-weight:800; }
+.prediction-status.low { color:#187653; background:#eaf8f1; }
+.prediction-status.watch { color:#95661e; background:#fff6e5; }
+.prediction-status.elevated,.prediction-status.critical { color:#b33e4c; background:#fff0f1; }
+.prediction-score { text-align:right; display:flex; flex-direction:column; gap:2px; }
+.prediction-score strong { font-size:20px; font-variant-numeric:tabular-nums; }
+.prediction-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 18px; margin-top:14px; }
+.prediction-metric { min-width:0; }
+.prediction-metric > div:first-child { display:flex; justify-content:space-between; gap:8px; font-size:10px; color:#68788d; }
+.prediction-metric > div:first-child strong { color:#35445a; }
+.prediction-metric > div:first-child span { font-weight:700; white-space:nowrap; }
+.prediction-track { height:6px; border-radius:10px; background:#edf1f6; overflow:hidden; margin:7px 0 5px; }
+.prediction-track span { display:block; height:100%; border-radius:10px; background:#3c9b7b; }
+.prediction-track span.warning { background:#d39a3f; }
+.prediction-track span.critical { background:#d75c68; }
+.prediction-metric > small { color:#8a97a8; font-size:9px; }
+.prediction-interpretation { color:#77869a; font-size:11px; margin:12px 0 0; }
+.prediction-insufficient { margin-top:12px; color:#75849a; font-size:11px; }
+.prediction-insufficient summary { cursor:pointer; font-weight:700; }
+.prediction-insufficient p { margin:8px 0; }
+@media(max-width:650px) {
+ .prediction-metrics { grid-template-columns:1fr; }
+ .prediction-card-head { flex-wrap:wrap; }
+}

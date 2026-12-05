@@ -17,16 +17,17 @@ from .correlation_engine import build_incident_correlations
 from .scenario_engine import list_scenarios, inject_scenario
 from .change_fixtures import seed_scenario_history
 from .analysis_engine import analyze_incident, latest_analysis
+from .forensic_engine import get_forensic_report
+from .sli_engine import calculate_sli
 from .remediation import create_plan, get_action, list_actions, approve_action, reject_action, execute_action, verify_action
 from .classification_engine import (list_categories, create_category, inject_category_signal,
                                     scan_latest_telemetry, get_classification, ALLOWED_METRICS, seed_builtin_categories)
 import os
-import asyncio
 
 telemetry_task = None
 telemetry_collector_status = {"enabled": True, "interval_seconds": int(os.getenv("TELEMETRY_INTERVAL_SECONDS", "30")), "last_sample_at": None, "samples_written": 0}
 
-app = FastAPI(title="CHA-BAGAN OPS AI", version="0.4.0", description="Explainable incident intelligence and guarded remediation demonstration")
+app = FastAPI(title="CHA-BAGAN OPS AI", version="0.5.0", description="Explainable incident intelligence and guarded remediation demonstration")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -75,7 +76,7 @@ async def shutdown():
 
 @app.get("/")
 def root():
-    return {"message": "CHA-BAGAN OPS AI backend is running", "version": "0.3.0"}
+    return {"message": "CHA-BAGAN OPS AI backend is running", "version": "0.5.0"}
 
 @app.get("/api/health")
 def health():
@@ -151,6 +152,15 @@ def predictive_risk(hours: int = 6, service_id: str | None = None):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+
+@app.get("/api/sli")
+def service_sli(service_id: str = "payments-api", slo_target: float = 99.9):
+    if not 90 <= slo_target < 100:
+        raise HTTPException(status_code=400, detail="slo_target must be between 90 and 100")
+    try:
+        return calculate_sli(service_id, slo_target)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 @app.get("/api/telemetry/history")
 def telemetry_history(hours: int = 6, service_id: str | None = None):
@@ -292,6 +302,15 @@ def get_analysis(incident_id: str):
         raise HTTPException(status_code=404, detail="No analysis has been generated for this incident")
     return result
 
+@app.get("/api/incidents/{incident_id}/forensics")
+async def incident_forensics(incident_id: str):
+    # Async route keeps the endpoint ready for a future async observability adapter.
+    await asyncio.sleep(0)
+    try:
+        return get_forensic_report(incident_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
 @app.get("/api/incidents/{incident_id}/change-context")
 def get_change_context(incident_id: str):
     with get_connection() as conn:
@@ -314,6 +333,7 @@ def reset_simulation():
         conn.execute("DELETE FROM config_changes")
         conn.execute("DELETE FROM commit_history")
         conn.execute("DELETE FROM telemetry")
+        conn.execute("DELETE FROM request_observations")
     snapshot = record_snapshot("baseline")
     return {"message": "Simulation reset to baseline", "snapshot": snapshot}
 

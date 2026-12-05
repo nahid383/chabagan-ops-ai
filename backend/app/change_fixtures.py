@@ -18,8 +18,8 @@ def seed_scenario_history(scenario: str):
                 """INSERT INTO config_changes
                 (change_id, service_id, changed_at, setting_name, old_value, new_value, description, risk, scenario)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                ("CFG-LEDGER-017", "ledger-service", changed, "max_connections", "160", "120",
-                 "Ledger connection pool maximum was reduced from 160 to 120.", "high", scenario),
+                ("CFG-LEDGER-017", "ledger-service", changed, "max_connections", "200", "20",
+                 "Ledger connection pool maximum was reduced from 200 to 20.", "high", scenario),
             )
         exists = conn.execute(
             "SELECT 1 FROM commit_history WHERE commit_hash = ?", ("a91c4e2",)

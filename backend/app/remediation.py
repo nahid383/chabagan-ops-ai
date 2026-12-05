@@ -39,9 +39,9 @@ REMEDIATION_CATALOG = {
         "action_type": "increase_ledger_connection_pool",
         "title": "Increase ledger connection pool",
         "service_id": "ledger-service", "risk": "medium",
-        "setting": "max_connections", "from": 120, "to": 160,
-        "checks": ["ledger_pool_below_capacity", "ledger_latency_below_500ms", "payments_error_rate_below_5pct"],
-        "recovery": {"ledger-service": (43, 58, 118, 0.3, 58, 160), "payments-api": (36, 51, 92, 0.4, 42, 150)},
+        "setting": "max_connections", "from": 20, "to": 200,
+        "checks": ["ledger_pool_capacity_restored_to_200", "ledger_pool_below_capacity", "ledger_latency_below_500ms", "payments_error_rate_below_5pct"],
+        "recovery": {"ledger-service": (43, 58, 118, 0.3, 58, 200), "payments-api": (36, 51, 92, 0.4, 42, 150)},
     },
     "api_latency_spike": {
         "action_type": "reduce_api_processing_load", "title": "Reduce simulated API processing load",
@@ -136,13 +136,17 @@ def create_plan(incident_id: str):
     # for its target service. This prevents applying a stale plan to a newer scenario.
     if current.get("scenario") != scenario:
         raise ValueError("The selected incident is no longer the latest telemetry scenario for its service. Refresh the incident and inject it again before planning remediation.")
-    if scenario == "ledger_pool_saturation" and current["active_connections"] < current["max_connections"]:
-        raise ValueError("Ledger pool saturation is not present in the latest telemetry; refusing this demo action.")
+    if scenario == "ledger_pool_saturation":
+        if int(current["max_connections"]) != 20:
+            raise ValueError("Expected the challenge fault: ledger max_connections must be 20 before proposing rollback.")
+        if int(current["active_connections"]) < int(current["max_connections"]):
+            raise ValueError("Ledger pool saturation is not present in the latest telemetry; refusing this demo action.")
     action_id = "ACT-" + uuid.uuid4().hex[:8].upper()
     before = {sid: {key: row.get(key) for key in ("cpu_percent","memory_percent","latency_ms","error_rate","active_connections","max_connections")}
               for sid,row in state.items() if sid in spec["recovery"]}
     params = {"service_id": service_id, "setting": spec["setting"],
               "from": spec["from"], "to": spec["to"], "scenario": scenario,
+              "expected_current_value": 20 if scenario == "ledger_pool_saturation" else spec["from"],
               "affected_services": list(spec["recovery"]), "verification_checks": spec["checks"]}
     with get_connection() as conn:
         conn.execute("""INSERT INTO remediation_actions
@@ -198,10 +202,10 @@ def reject_action(action_id, rejected_by: str, note: str = ""):
                      (rejected_by, note or "Rejected by operator", now(), action_id))
     return get_action(action_id)
 
-def execute_action(action_id):
+def _execute_action_claimed(action_id):
     action = get_action(action_id)
-    if action["status"] != "approved":
-        raise ValueError("Human approval is required before execution")
+    if action["status"] != "executing":
+        raise ValueError("Action execution claim is missing")
     params = action["parameters"]
     if action["action_type"] == "approved_custom_category_remediation":
         strategy = REMEDIATION_CATALOG.get(params.get("strategy_scenario"))
@@ -254,6 +258,26 @@ def execute_action(action_id):
                      (json.dumps(after),ts,action_id))
     return get_action(action_id)
 
+def execute_action(action_id):
+    """Atomically claim an approved action so concurrent/replayed requests cannot repeat side effects."""
+    action = get_action(action_id)
+    if action["status"] != "approved":
+        raise ValueError("Action must be approved and not previously executed")
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE remediation_actions SET status='executing' WHERE action_id=? AND status='approved'",
+            (action_id,))
+        if cursor.rowcount != 1:
+            raise ValueError("Action was already claimed or executed; duplicate execution blocked")
+    try:
+        return _execute_action_claimed(action_id)
+    except Exception:
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE remediation_actions SET status='execution_failed' WHERE action_id=? AND status='executing'",
+                (action_id,))
+        raise
+
 def verify_action(action_id):
     action = get_action(action_id)
     if action["status"] != "executed":
@@ -298,6 +322,7 @@ def verify_action(action_id):
         if service_id == "ledger-service":
             checks["ledger_memory_below_80pct"] = row.get("memory_percent",999) < 80
             if params["scenario"] == "ledger_pool_saturation":
+                checks["ledger_pool_capacity_restored_to_200"] = row.get("max_connections") == 200
                 checks["ledger_pool_below_capacity"] = row.get("active_connections",999) < row.get("max_connections",0)
                 checks["ledger_latency_below_500ms"] = row.get("latency_ms",999999) < 500
         if service_id == "payments-api":

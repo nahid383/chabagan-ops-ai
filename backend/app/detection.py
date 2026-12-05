@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import uuid
 from .database import get_connection
 from .simulator import latest_telemetry
 
@@ -18,15 +19,23 @@ def run_detection():
         return {"detected": False, "message": "Insufficient telemetry to evaluate the scenario."}
 
     pool_utilization = ledger["active_connections"] / max(ledger["max_connections"], 1)
+    configuration_regression = int(ledger["max_connections"]) <= 20
     ledger_pool_saturated = pool_utilization >= POOL_UTILIZATION_THRESHOLD
     payment_errors_elevated = payments["error_rate"] >= ERROR_RATE_THRESHOLD
 
-    if not (ledger_pool_saturated and payment_errors_elevated):
+    if not (ledger_pool_saturated and payment_errors_elevated and configuration_regression):
         return {"detected": False, "message": "No incident matched the configured detection rules.", "checked_services": len(rows)}
 
     now = datetime.now(timezone.utc).isoformat()
-    incident_id = "INC-LEDGER-001"
+    with get_connection() as conn:
+        open_incident = conn.execute(
+            """SELECT incident_id FROM incidents WHERE scenario='ledger_pool_saturation'
+               AND status NOT IN ('resolved','closed') ORDER BY created_at DESC LIMIT 1"""
+        ).fetchone()
+    incident_id = open_incident["incident_id"] if open_incident else (
+        "INC-LEDGER-POOL-200-TO-20-" + uuid.uuid4().hex[:8].upper())
     evidence_items = [
+        ("ledger-service", "configuration_regression", "Ledger max_connections was reduced from 200 to 20.", "20", "200"),
         ("ledger-service", "connection_pool", f"Ledger active connections are {ledger['active_connections']} of {ledger['max_connections']} ({pool_utilization:.0%}).", str(ledger["active_connections"]), str(ledger["max_connections"])),
         ("ledger-service", "latency", f"Ledger latency is {ledger['latency_ms']} ms, above the 500 ms warning threshold.", str(ledger["latency_ms"]), "500 ms"),
         ("payments-api", "error_rate", f"Payment API error rate is {payments['error_rate']}%, above the 5% threshold.", str(payments["error_rate"]), "5%"),
@@ -39,7 +48,7 @@ def run_detection():
                 (incident_id, title, severity, affected_service, probable_root_cause, status, summary, scenario, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (incident_id, "Payment failures caused by ledger pool saturation", "SEV-2",
-                 "payments-api", "ledger-service connection pool saturation", "investigating",
+                 "payments-api", "ledger-service max_connections reduced from 200 to 20", "investigating",
                  "Payment errors are elevated while the upstream ledger connection pool is fully utilized. The ledger is the probable root cause; payments-api is the affected downstream service.",
                  "ledger_pool_saturation", now, now))
         else:
@@ -54,4 +63,4 @@ def run_detection():
     from .classification_engine import seed_builtin_categories, classify_existing_incident
     seed_builtin_categories()
     classification=classify_existing_incident(incident_id,"builtin_ledger_pool_saturation",ledger)
-    return {"detected": True, "incident_id": incident_id, "probable_root_cause": "ledger-service connection pool saturation", "affected_service": "payments-api", "evidence_count": len(evidence_items), "classification":classification, "message": "Incident detected and classified using deterministic telemetry rules."}
+    return {"detected": True, "incident_id": incident_id, "probable_root_cause": "ledger-service max_connections reduced from 200 to 20", "affected_service": "payments-api", "evidence_count": len(evidence_items), "classification":classification, "message": "Incident detected and classified using deterministic telemetry rules."}

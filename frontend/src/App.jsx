@@ -77,6 +77,28 @@ export default function App() {
   }, [selected]);
 
   const [selectedDetail, setSelectedDetail] = useState(null);
+  const [forensicReport, setForensicReport] = useState(null);
+  const [forensicLoading, setForensicLoading] = useState(false);
+  const [forensicError, setForensicError] = useState('');
+  useEffect(() => {
+    if (!selectedDetail?.incident?.incident_id) {
+      setForensicReport(null);
+      return;
+    }
+    let cancelled = false;
+    setForensicLoading(true);
+    setForensicError('');
+    fetch(`${API_BASE}/api/incidents/${selectedDetail.incident.incident_id}/forensics`)
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not load forensic context');
+        return data;
+      })
+      .then(data => { if (!cancelled) setForensicReport(data); })
+      .catch(err => { if (!cancelled) setForensicError(err.message); })
+      .finally(() => { if (!cancelled) setForensicLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedDetail?.incident?.incident_id]);
   useEffect(() => { loadData(); }, [loadData]);
 
   const loadTelemetryHistory = useCallback(async () => {
@@ -661,6 +683,30 @@ export default function App() {
         <p className="muted">{selectedDetail.incident.summary}</p>
         <h4>Supporting evidence</h4>
         {selectedDetail.evidence.map(e => <div className="evidence-item" key={e.evidence_id}><strong>Evidence #{e.evidence_id} · {e.service_id} · {e.evidence_type}</strong><p>{e.observation}</p><small>Measured: {e.measured_value} · Threshold: {e.threshold_value}</small></div>)}
+        <section className="forensic-panel">
+          <div className="analysis-action"><div><p className="eyebrow">MILESTONE 12 · FORENSIC INTELLIGENCE</p><h4>Correlated logs and distributed traces</h4><p className="muted">Inspect synthetic log events, trace spans and ranked service candidates before accepting a root cause.</p></div><span className="provider-tag">{forensicReport?.data_source || 'Loading evidence'}</span></div>
+          {forensicLoading && <p className="muted">Building incident forensic context…</p>}
+          {forensicError && <div className="alert">{forensicError}</div>}
+          {forensicReport && <>
+            <div className="classification-summary">
+              <div><small>Log events</small><strong>{forensicReport.summary.log_count}</strong></div>
+              <div><small>Error logs</small><strong>{forensicReport.summary.error_count}</strong></div>
+              <div><small>Trace spans</small><strong>{forensicReport.summary.trace_count}</strong></div>
+              <div><small>Slow spans</small><strong>{forensicReport.summary.slow_span_count}</strong></div>
+            </div>
+            <h4>Root cause candidates</h4>
+            {forensicReport.root_cause_candidates.map(item=><div className="evidence-item" key={item.service_id}><strong>{item.service_id} · heuristic score {Math.round(item.correlation_score*100)}%</strong><p>{item.interpretation}</p><small>{item.error_log_count} error logs · {item.slow_span_count} slow spans</small></div>)}
+            <h4>Correlated log events</h4>
+            <div className="table-wrap"><table><thead><tr><th>Level</th><th>Service</th><th>Source</th><th>Message</th></tr></thead><tbody>
+              {forensicReport.logs.map(log=><tr key={log.log_id}><td><span className={`status-pill ${log.level==='ERROR'?'critical':''}`}>{log.level}</span></td><td>{log.service_id}</td><td>{log.source}</td><td>{log.message}</td></tr>)}
+            </tbody></table></div>
+            <h4>Distributed trace spans</h4>
+            <div className="table-wrap"><table><thead><tr><th>Service</th><th>Operation</th><th>Duration</th><th>Status</th><th>Trace ID</th></tr></thead><tbody>
+              {forensicReport.trace_spans.map(span=><tr key={span.span_id}><td>{span.service_id}</td><td>{span.operation}</td><td>{span.duration_ms.toFixed(1)} ms</td><td>{span.status}</td><td>{span.trace_id}</td></tr>)}
+            </tbody></table></div>
+            <div className="limitations"><strong>Forensic limitations</strong><ul>{forensicReport.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></div>
+          </>}
+        </section>
         <div className="analysis-action"><div><h4>AI-assisted root cause analysis</h4><p className="muted">Analyzes telemetry, the scenario's configuration change and commit metadata. It does not execute remediation.</p></div><button className="primary-button" disabled={analysisBusy} onClick={analyzeSelectedIncident}>{analysisBusy ? 'Analyzing…' : '✦ Analyze with AI'}</button></div>
         {selectedDetail.latest_analysis && <AnalysisPanel result={selectedDetail.latest_analysis} />}
         <section className="remediation-section" id="recovery" data-page="recovery">

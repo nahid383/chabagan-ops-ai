@@ -5,7 +5,7 @@ from .database import get_connection
 BASELINE = {
     "edge-gateway": (24, 38, 42, 0.2, 18, 100),
     "payments-api": (36, 51, 85, 0.4, 42, 150),
-    "ledger-service": (41, 57, 96, 0.3, 58, 120),
+    "ledger-service": (41, 57, 96, 0.3, 58, 200),
     "settlement-service": (29, 44, 110, 0.2, 25, 100),
     "kyc-service": (22, 40, 75, 0.1, 15, 80),
     "notification-service": (18, 35, 60, 0.1, 12, 100),
@@ -21,7 +21,7 @@ def record_snapshot(scenario="baseline"):
             cpu, memory, latency, error, active, maximum = BASELINE[service_id]
             if scenario == "ledger_pool_saturation":
                 if service_id == "ledger-service":
-                    cpu, memory, latency, error, active, maximum = 88, 79, 1850, 8.7, 120, 120
+                    cpu, memory, latency, error, active, maximum = 96, 92, 1850, 18.7, 20, 20
                 elif service_id == "payments-api":
                     cpu, memory, latency, error, active, maximum = 71, 68, 1420, 14.2, 92, 150
                 elif service_id == "edge-gateway":
@@ -44,6 +44,25 @@ def record_snapshot(scenario="baseline"):
                  active_connections, max_connections, status, scenario)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (service_id, now, cpu, memory, latency, error, active, maximum, status, scenario))
+            if service_id == "payments-api":
+                total_requests = 1000
+                failed_requests = int(round(total_requests * min(error, 100) / 100))
+                excluded_requests = 50
+                if scenario == "ledger_pool_saturation":
+                    # Preserve the pre-incident baseline outside the short window,
+                    # so 1h and 6h SLI/burn-rate windows tell a meaningful story.
+                    has_fault_sample = conn.execute(
+                        "SELECT 1 FROM request_observations WHERE service_id=? AND source=? LIMIT 1",
+                        (service_id,scenario)).fetchone()
+                    if not has_fault_sample:
+                        from datetime import timedelta
+                        historical = (datetime.fromisoformat(now) - timedelta(hours=5)).isoformat()
+                        conn.execute("""UPDATE request_observations SET timestamp=?
+                            WHERE service_id=? AND source='baseline'""",(historical,service_id))
+                conn.execute("""INSERT INTO request_observations
+                    (service_id,timestamp,window_seconds,total_requests,failed_requests,excluded_requests,source)
+                    VALUES (?,?,?,?,?,?,?)""",
+                    (service_id,now,300,total_requests,failed_requests,excluded_requests,scenario))
     return {"timestamp": now, "scenario": scenario, "services_recorded": len(service_ids)}
 
 def latest_telemetry():

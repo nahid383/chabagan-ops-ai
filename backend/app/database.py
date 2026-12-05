@@ -47,6 +47,18 @@ def initialize_database():
         );
         CREATE INDEX IF NOT EXISTS idx_telemetry_service_time
             ON telemetry(service_id, timestamp DESC);
+        CREATE TABLE IF NOT EXISTS request_observations (
+            observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            service_id TEXT NOT NULL REFERENCES services(service_id),
+            timestamp TEXT NOT NULL,
+            window_seconds INTEGER NOT NULL,
+            total_requests INTEGER NOT NULL,
+            failed_requests INTEGER NOT NULL,
+            excluded_requests INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT 'synthetic_simulator'
+        );
+        CREATE INDEX IF NOT EXISTS idx_request_observations_service_time
+            ON request_observations(service_id, timestamp DESC);
         CREATE TABLE IF NOT EXISTS incidents (
             incident_id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
@@ -142,6 +154,30 @@ def initialize_database():
         );
         CREATE INDEX IF NOT EXISTS idx_classification_category
             ON incident_classifications(category_id, classified_at DESC);
+        CREATE TABLE IF NOT EXISTS incident_logs (
+            log_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
+            service_id TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            level TEXT NOT NULL,
+            message TEXT NOT NULL,
+            source TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_incident_logs_incident
+            ON incident_logs(incident_id, timestamp);
+        CREATE TABLE IF NOT EXISTS trace_spans (
+            span_id TEXT PRIMARY KEY,
+            trace_id TEXT NOT NULL,
+            incident_id TEXT NOT NULL REFERENCES incidents(incident_id) ON DELETE CASCADE,
+            service_id TEXT NOT NULL,
+            parent_span_id TEXT,
+            operation TEXT NOT NULL,
+            duration_ms REAL NOT NULL,
+            status TEXT NOT NULL,
+            timestamp TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_trace_spans_incident
+            ON trace_spans(incident_id, timestamp);
         CREATE TABLE IF NOT EXISTS platform_audit_events (
             event_id INTEGER PRIMARY KEY AUTOINCREMENT,
             event_type TEXT NOT NULL,

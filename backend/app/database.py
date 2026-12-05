@@ -116,6 +116,42 @@ def initialize_database():
         );
         CREATE INDEX IF NOT EXISTS idx_remediation_incident
             ON remediation_actions(incident_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS incident_categories (
+            category_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL,
+            service_id TEXT NOT NULL REFERENCES services(service_id),
+            metric TEXT NOT NULL,
+            warning_threshold REAL NOT NULL,
+            critical_threshold REAL NOT NULL,
+            unit TEXT NOT NULL,
+            auto_remediation_enabled INTEGER NOT NULL DEFAULT 0,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS incident_classifications (
+            incident_id TEXT PRIMARY KEY REFERENCES incidents(incident_id) ON DELETE CASCADE,
+            category_id TEXT NOT NULL REFERENCES incident_categories(category_id),
+            priority TEXT NOT NULL,
+            risk_score INTEGER NOT NULL,
+            confidence REAL NOT NULL,
+            rationale_json TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            classified_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_classification_category
+            ON incident_classifications(category_id, classified_at DESC);
+        CREATE TABLE IF NOT EXISTS platform_audit_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_type TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            resource_id TEXT NOT NULL,
+            details_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_platform_audit_created
+            ON platform_audit_events(created_at DESC);
         """)
 
 def json_load(value):

@@ -60,3 +60,8 @@ Interactive API docs: http://127.0.0.1:8000/docs
 - It does not execute remediation.
 - Backend rules remain authoritative for detection and safety controls.
 - Synthetic telemetry, config changes, and commits are demonstration fixtures, not real production evidence.
+
+
+## Milestone 11
+
+Milestone 11 adds an extensible incident category registry, developer-token protected category registration and incident signal injection, telemetry-driven classification into P1–P4, and a guarded P4 CPU/memory baseline restoration policy. See `README_MILESTONE11.md` for API examples and safety boundaries.

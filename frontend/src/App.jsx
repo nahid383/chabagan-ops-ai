@@ -35,7 +35,15 @@ export default function App() {
   const [correlationError, setCorrelationError] = useState('');
   const [correlationLoading, setCorrelationLoading] = useState(false);
   const [auditRecords, setAuditRecords] = useState([]);
+  const [auditEvents, setAuditEvents] = useState([]);
   const [auditError, setAuditError] = useState('');
+  const [categories, setCategories] = useState([]);
+  const [categoryError, setCategoryError] = useState('');
+  const [opsToken, setOpsToken] = useState('');
+  const [categoryForm, setCategoryForm] = useState({category_id:'',name:'',description:'',service_id:'payments-api',metric:'cpu_percent',warning_threshold:'70',critical_threshold:'95',unit:'%',auto_remediation_enabled:false});
+  const [injectCategoryId, setInjectCategoryId] = useState('');
+  const [injectValue, setInjectValue] = useState('72');
+  const [categoryBusy, setCategoryBusy] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -133,18 +141,58 @@ export default function App() {
   }, [correlationWindow]);
 
   useEffect(() => { loadPredictions(); }, [loadPredictions, services.length]);
+  const loadCategories = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/intelligence/categories`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Could not load incident categories');
+      setCategories(data.categories || []);
+      setCategoryError('');
+      if (!injectCategoryId && data.categories?.length) setInjectCategoryId(data.categories[0].category_id);
+    } catch (err) { setCategoryError(err.message); }
+  }, [injectCategoryId]);
+
+  async function registerCategory(event) {
+    event.preventDefault(); setCategoryBusy(true); setError(''); setNotice('');
+    try {
+      const response = await fetch(`${API_BASE}/api/developer/categories`, {
+        method:'POST', headers:{'Content-Type':'application/json','x-ops-token':opsToken},
+        body:JSON.stringify({...categoryForm,warning_threshold:Number(categoryForm.warning_threshold),critical_threshold:Number(categoryForm.critical_threshold)})
+      });
+      const data=await response.json(); if(!response.ok) throw new Error(data.detail || 'Category registration failed');
+      setNotice(`Incident category ${data.category_id} registered.`); await loadCategories();
+    } catch(err) { setError(err.message); } finally { setCategoryBusy(false); }
+  }
+
+  async function injectCustomIncident(event) {
+    event.preventDefault(); setCategoryBusy(true); setError(''); setNotice('');
+    try {
+      const response=await fetch(`${API_BASE}/api/developer/incidents/inject`, {
+        method:'POST', headers:{'Content-Type':'application/json','x-ops-token':opsToken},
+        body:JSON.stringify({category_id:injectCategoryId,measured_value:Number(injectValue)})
+      });
+      const data=await response.json(); if(!response.ok) throw new Error(data.detail || 'Incident injection failed');
+      const result=data.classification;
+      setNotice(result.detected ? `Detected ${result.priority} incident. Decision: ${result.decision}.` : result.message);
+      await loadData(); await loadAudit(); await loadCategories();
+      if(result.incident_id) { const detail=await fetch(`${API_BASE}/api/incidents/${result.incident_id}`); if(detail.ok){setSelected(result.incident_id);setSelectedDetail(await detail.json());await refreshRemediation(result.incident_id);} }
+    } catch(err) { setError(err.message); } finally { setCategoryBusy(false); }
+  }
+
   const loadAudit = useCallback(async () => {
     try {
       const response = await fetch(`${API_BASE}/api/audit?limit=200`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Could not load audit history');
       setAuditRecords(data.records || []);
+      setAuditEvents(data.events || []);
       setAuditError('');
     } catch (err) { setAuditError(err.message); }
   }, []);
 
   useEffect(() => { loadCorrelations(); }, [loadCorrelations, services.length]);
   useEffect(() => { loadAudit(); }, [loadAudit]);
+  useEffect(() => { loadCategories(); }, [loadCategories]);
   useEffect(() => {
     if (!autoRefresh) return undefined;
     const timer = window.setInterval(() => {
@@ -154,9 +202,10 @@ export default function App() {
       loadPredictions();
       loadCorrelations();
       loadAudit();
+      loadCategories();
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, loadData, loadTelemetryHistory, loadAnomalies, loadPredictions, loadCorrelations, loadAudit]);
+  }, [autoRefresh, loadData, loadTelemetryHistory, loadAnomalies, loadPredictions, loadCorrelations, loadAudit, loadCategories]);
 
 
 
@@ -310,6 +359,7 @@ export default function App() {
             ['analytics','▥','Performance Analytics'],
             ['investigations','✳','AI Investigations'],
             ['scenario','⚗','Scenario Lab'],
+            ['categories','◇','Incident Categories'],
             ['recovery','⬡','Recovery & Approvals'],
             ['audit','◷','Audit History'],
             ['predictive','⌁','Predictive Intelligence'],
@@ -322,12 +372,12 @@ export default function App() {
         </nav>
         <div className="sidebar-bottom">
           <div className="operator-mini"><span className="operator-avatar">OP</span><span><strong>Operator</strong><small>Site Reliability Engineer</small></span></div>
-          <small className="version-label">CHA-BAGAN OPS AI v1.0 · DEMO</small>
+          <small className="version-label">CHA-BAGAN OPS AI v1.1 · DEMO</small>
         </div>
       </aside>
       <div className="main-column">
         <header className="topbar">
-          <div className="topbar-title"><strong>{({dashboard:'Operations Center',incidents:'Incident Management',services:'Service Inventory',topology:'Service Topology',telemetry:'Telemetry Monitor',analytics:'Performance Analytics',investigations:'AI Investigations',scenario:'Scenario Lab',recovery:'Recovery & Approvals',audit:'Audit History',predictive:'Predictive Intelligence',correlations:'Incident Correlation'})[activePage]}</strong><small>Monitor and manage your service mesh</small></div>
+          <div className="topbar-title"><strong>{({dashboard:'Operations Center',incidents:'Incident Management',services:'Service Inventory',topology:'Service Topology',telemetry:'Telemetry Monitor',analytics:'Performance Analytics',investigations:'AI Investigations',scenario:'Scenario Lab',categories:'Incident Categories',recovery:'Recovery & Approvals',audit:'Audit History',predictive:'Predictive Intelligence',correlations:'Incident Correlation'})[activePage]}</strong><small>Monitor and manage your service mesh</small></div>
           <div className="topbar-right">
             <span className="environment-pill"><i />Simulation</span>
             <span className="connection"><i />{apiStatus}</span>
@@ -546,6 +596,39 @@ export default function App() {
         </div>
         <p className="scenario-disclaimer">All scenarios generate synthetic telemetry and demonstration incidents. They do not affect real infrastructure.</p>
       </section>
+      <section className="panel category-manager" id="categories" data-page="categories">
+        <div className="panel-heading"><div><p className="eyebrow">MILESTONE 11 · DEVELOPER CONTROL</p><h3>Incident category registry</h3><p className="muted">Register new incident categories without changing application code. Developer endpoints require the OPS_TOKEN configured on the backend.</p></div><button className="secondary-button" onClick={loadCategories}>Refresh categories</button></div>
+        <div className="category-token"><label>Developer operations token<input type="password" value={opsToken} onChange={e=>setOpsToken(e.target.value)} placeholder="Enter OPS_TOKEN for this session" autoComplete="off" /></label><small>The token stays in this page's memory and is not saved to local storage.</small></div>
+        {categoryError && <div className="alert">{categoryError}</div>}
+        <div className="category-layout">
+          <form className="category-form" onSubmit={registerCategory}>
+            <h4>Register a new category</h4>
+            <label>Category ID<input required pattern="[a-z0-9_-]+" maxLength="64" value={categoryForm.category_id} onChange={e=>setCategoryForm(v=>({...v,category_id:e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g,'')}))} placeholder="worker_cpu_pressure" /></label>
+            <label>Display name<input required maxLength="100" value={categoryForm.name} onChange={e=>setCategoryForm(v=>({...v,name:e.target.value}))} placeholder="Worker CPU pressure" /></label>
+            <label>Description<textarea required rows="2" value={categoryForm.description} onChange={e=>setCategoryForm(v=>({...v,description:e.target.value}))} placeholder="Describe the incident and expected impact" /></label>
+            <div className="category-fields">
+              <label>Service<select value={categoryForm.service_id} onChange={e=>setCategoryForm(v=>({...v,service_id:e.target.value}))}>{services.map(x=><option key={x.service_id} value={x.service_id}>{x.display_name}</option>)}</select></label>
+              <label>Metric<select value={categoryForm.metric} onChange={e=>{const metric=e.target.value;setCategoryForm(v=>({...v,metric,unit:metric==='latency_ms'?'ms':metric==='error_rate'||metric==='cpu_percent'||metric==='memory_percent'||metric==='pool_utilization'?'%':'units',auto_remediation_enabled:metric==='cpu_percent'||metric==='memory_percent'?v.auto_remediation_enabled:false}))}}><option value="cpu_percent">CPU utilization</option><option value="memory_percent">Memory utilization</option><option value="latency_ms">Latency</option><option value="error_rate">Error rate</option><option value="pool_utilization">Connection pool</option></select></label>
+            </div>
+            <div className="category-fields"><label>Warning threshold<input type="number" min="0" step="any" required value={categoryForm.warning_threshold} onChange={e=>setCategoryForm(v=>({...v,warning_threshold:e.target.value}))}/></label><label>Critical threshold<input type="number" min="0" step="any" required value={categoryForm.critical_threshold} onChange={e=>setCategoryForm(v=>({...v,critical_threshold:e.target.value}))}/></label></div>
+            <label>Unit<input required value={categoryForm.unit} onChange={e=>setCategoryForm(v=>({...v,unit:e.target.value}))}/></label>
+            <label className="category-check"><input type="checkbox" checked={categoryForm.auto_remediation_enabled} disabled={!['cpu_percent','memory_percent'].includes(categoryForm.metric)} onChange={e=>setCategoryForm(v=>({...v,auto_remediation_enabled:e.target.checked}))}/> Allow safe P4 automatic baseline restoration</label>
+            <p className="muted">Automatic restoration is restricted to CPU and memory signals. P1, P2 and P3 always require approval.</p>
+            <button className="primary-button" disabled={categoryBusy || !opsToken.trim()}>{categoryBusy?'Saving…':'Register category'}</button>
+          </form>
+          <div className="category-inject">
+            <h4>Inject a signal for detection</h4>
+            <form onSubmit={injectCustomIncident}>
+              <label>Registered category<select required value={injectCategoryId} onChange={e=>setInjectCategoryId(e.target.value)}>{categories.filter(x=>x.active).map(x=><option key={x.category_id} value={x.category_id}>{x.name} · {x.service_id}</option>)}</select></label>
+              <label>Measured value<input type="number" min="0" step="any" required value={injectValue} onChange={e=>setInjectValue(e.target.value)}/></label>
+              <button className="primary-button" disabled={categoryBusy || !opsToken.trim() || !injectCategoryId}>{categoryBusy?'Processing…':'Inject and classify incident'}</button>
+            </form>
+            <div className="policy-note"><strong>Classification policy</strong><p>P1, P2 and P3 are routed for engineer approval. P4 can be automatically remediated only when the category explicitly enables the safe policy.</p></div>
+            <h4>Registered categories ({categories.length})</h4>
+            {categories.length ? <div className="table-wrap"><table><thead><tr><th>Category</th><th>Service</th><th>Metric</th><th>Thresholds</th><th>Automation</th></tr></thead><tbody>{categories.map(c=><tr key={c.category_id}><td><strong>{c.name}</strong><small className="cell-sub">{c.category_id}</small></td><td>{c.service_id}</td><td>{c.metric}</td><td>{c.warning_threshold} / {c.critical_threshold} {c.unit}</td><td>{c.auto_remediation_enabled?'P4 safe':'Manual'}</td></tr>)}</tbody></table></div>:<p className="muted">No developer categories registered yet.</p>}
+          </div>
+        </div>
+      </section>
       <section className="panel" id="services" data-page="services">
         <div className="panel-heading"><div><p className="eyebrow">SERVICE INVENTORY</p><h3>Eight monitored services</h3></div><span className="subtle-label">Synthetic telemetry</span></div>
         <div className="table-wrap"><table><thead><tr><th>Service</th><th>Status</th><th>Latency</th><th>Error rate</th><th>Connections</th></tr></thead><tbody>
@@ -574,6 +657,7 @@ export default function App() {
       {selectedDetail && <section className="panel" id="investigation" data-page="investigations recovery">
         <div className="panel-heading"><div><p className="eyebrow">INCIDENT INVESTIGATION</p><h3>{selectedDetail.incident.title}</h3></div><span className="status-pill">{selectedDetail.incident.severity}</span></div>
         <p className="root-cause"><strong>Rule-based probable root cause:</strong> {selectedDetail.incident.probable_root_cause}</p>
+        {selectedDetail.classification && <div className="classification-summary"><div><small>AI policy classification</small><strong>{selectedDetail.classification.priority}</strong></div><div><small>Risk score</small><strong>{selectedDetail.classification.risk_score}/100</strong></div><div><small>Confidence heuristic</small><strong>{Math.round(selectedDetail.classification.confidence*100)}%</strong></div><div><small>Decision</small><strong>{selectedDetail.classification.decision.replaceAll('_',' ')}</strong></div><p>{selectedDetail.classification.rationale.join(' ')}</p></div>}
         <p className="muted">{selectedDetail.incident.summary}</p>
         <h4>Supporting evidence</h4>
         {selectedDetail.evidence.map(e => <div className="evidence-item" key={e.evidence_id}><strong>Evidence #{e.evidence_id} · {e.service_id} · {e.evidence_type}</strong><p>{e.observation}</p><small>Measured: {e.measured_value} · Threshold: {e.threshold_value}</small></div>)}
@@ -603,6 +687,10 @@ export default function App() {
         {auditRecords.length ? <div className="table-wrap"><table><thead><tr><th>Action</th><th>Incident</th><th>Risk</th><th>Status</th><th>Requested</th><th>Approved</th><th>Executed</th><th>Verified</th></tr></thead><tbody>
           {auditRecords.map(record => <tr key={record.action_id}><td><strong>{record.action_type.replaceAll('_',' ')}</strong><small className="cell-sub">{record.action_id}</small></td><td>{record.incident_id}</td><td>{record.risk_level}</td><td><span className="status-pill">{record.status}</span></td><td>{record.created_at ? new Date(record.created_at).toLocaleString() : '—'}</td><td>{record.approved_at ? new Date(record.approved_at).toLocaleString() : '—'}</td><td>{record.executed_at ? new Date(record.executed_at).toLocaleString() : '—'}</td><td>{record.verified_at ? new Date(record.verified_at).toLocaleString() : '—'}</td></tr>)}
         </tbody></table></div> : <p className="muted empty-state">No remediation actions have been recorded yet.</p>}
+        <h4>Platform and detection events</h4>
+        {auditEvents.length ? <div className="table-wrap"><table><thead><tr><th>Event</th><th>Actor</th><th>Resource</th><th>Details</th><th>Time</th></tr></thead><tbody>
+          {auditEvents.map(event=><tr key={event.event_id}><td><strong>{event.event_type.replaceAll('_',' ')}</strong></td><td>{event.actor}</td><td>{event.resource_id}</td><td>{Object.entries(event.details || {}).map(([k,v])=>`${k}: ${v}`).join(' · ')}</td><td>{event.created_at ? new Date(event.created_at).toLocaleString() : '—'}</td></tr>)}
+        </tbody></table></div> : <p className="muted">No category or detection events recorded yet.</p>}
       </section>
       <footer>CHA-BAGAN OPS AI <span>Simulation environment · AI investigation and human-approved remediation</span></footer>
       </main>

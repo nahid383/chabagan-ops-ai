@@ -10,6 +10,16 @@ from datetime import datetime, timezone
 from .database import get_connection
 from .simulator import latest_telemetry
 
+CUSTOM_STRATEGY_MAP = {
+    ("payments-api", "cpu_percent"): "cpu_overload",
+    ("ledger-service", "memory_percent"): "memory_pressure",
+    ("payments-api", "latency_ms"): "api_latency_spike",
+    ("edge-gateway", "latency_ms"): "network_degradation",
+    ("fx-cache", "error_rate"): "cache_failure",
+    ("payments-api", "error_rate"): "deployment_regression",
+    ("ledger-service", "pool_utilization"): "ledger_pool_saturation",
+}
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -83,6 +93,38 @@ def create_plan(incident_id: str):
         raise ValueError("This incident is already resolved or closed")
     scenario = incident.get("scenario")
     spec = REMEDIATION_CATALOG.get(scenario)
+    if not spec and scenario.startswith("developer_injected:"):
+        category_id = scenario.split(":", 1)[1]
+        with get_connection() as conn:
+            category = conn.execute("SELECT * FROM incident_categories WHERE category_id=? AND active=1", (category_id,)).fetchone()
+            classification = conn.execute("SELECT priority FROM incident_classifications WHERE incident_id=?", (incident_id,)).fetchone()
+        if not category:
+            raise ValueError("The incident category is no longer active")
+        category = dict(category)
+        service_id = category["service_id"]
+        strategy_scenario = CUSTOM_STRATEGY_MAP.get((service_id, category["metric"]))
+        strategy = REMEDIATION_CATALOG.get(strategy_scenario)
+        if not strategy:
+            raise ValueError("No remediation strategy is allow-listed for this service and metric. Keep the incident under manual investigation.")
+        state = _state(); current = state.get(service_id)
+        expected_scenario = "developer_injected:" + category_id
+        if not current or current.get("scenario") != expected_scenario:
+            raise ValueError("The incident telemetry is stale. Inject a fresh signal before preparing remediation.")
+        priority = classification["priority"] if classification else "P2"
+        action_id = "ACT-" + uuid.uuid4().hex[:8].upper()
+        params = {"scenario":"custom_category", "strategy_scenario":strategy_scenario,
+                  "category_id":category_id,"service_id":service_id,"metric":category["metric"],
+                  "warning_threshold":category["warning_threshold"],"expected_scenario":expected_scenario,
+                  "verification_checks":strategy["checks"]}
+        before = {sid:{key:row.get(key) for key in ("cpu_percent","memory_percent","latency_ms","error_rate","active_connections","max_connections")}
+                  for sid,row in state.items() if sid in strategy["recovery"]}
+        with get_connection() as conn:
+            conn.execute("""INSERT INTO remediation_actions
+                (action_id,incident_id,action_type,parameters_json,risk_level,status,requested_by,before_state_json,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?)""",
+                (action_id,incident_id,"approved_custom_category_remediation",json.dumps(params),
+                 "high" if priority in {"P1","P2"} else "medium","pending_approval","demo-operator",json.dumps(before),now()))
+        return get_action(action_id)
     if not spec:
         raise ValueError(f"No approved remediation strategy exists for scenario: {scenario}")
     state = _state()
@@ -161,6 +203,31 @@ def execute_action(action_id):
     if action["status"] != "approved":
         raise ValueError("Human approval is required before execution")
     params = action["parameters"]
+    if action["action_type"] == "approved_custom_category_remediation":
+        strategy = REMEDIATION_CATALOG.get(params.get("strategy_scenario"))
+        if not strategy:
+            raise ValueError("Custom remediation strategy is not in the allow-list")
+        category_id=params.get("category_id")
+        with get_connection() as conn:
+            category_row=conn.execute("SELECT * FROM incident_categories WHERE category_id=? AND active=1",(category_id,)).fetchone()
+        if not category_row: raise ValueError("Category is missing or inactive")
+        category=dict(category_row); state=_state(); target=state.get(category["service_id"])
+        if not target or target.get("scenario") != params.get("expected_scenario"):
+            raise ValueError("Telemetry changed after approval. Reject this stale action and create a fresh plan.")
+        ts=now(); after={}
+        with get_connection() as conn:
+            for service_id,values in strategy["recovery"].items():
+                cpu,memory,latency,error,active,maximum=values
+                status="healthy" if error<2 and latency<500 and memory<80 and cpu<75 else "degraded"
+                conn.execute("""INSERT INTO telemetry
+                    (service_id,timestamp,cpu_percent,memory_percent,latency_ms,error_rate,active_connections,max_connections,status,scenario)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (service_id,ts,cpu,memory,latency,error,active,maximum,status,"approved_custom_remediation"))
+                after[service_id]={"cpu_percent":cpu,"memory_percent":memory,"latency_ms":latency,
+                    "error_rate":error,"active_connections":active,"max_connections":maximum}
+            conn.execute("UPDATE remediation_actions SET status='executed',after_state_json=?,executed_at=? WHERE action_id=?",
+                         (json.dumps(after),ts,action_id))
+        return get_action(action_id)
     spec = REMEDIATION_CATALOG.get(params.get("scenario"))
     if not spec or action["action_type"] != spec["action_type"]:
         raise ValueError("Action is not in the permitted remediation allow-list")
@@ -192,6 +259,33 @@ def verify_action(action_id):
     if action["status"] != "executed":
         raise ValueError("Only executed actions can be verified")
     params = action["parameters"]
+    if action["action_type"] == "approved_custom_category_remediation":
+        strategy=REMEDIATION_CATALOG.get(params.get("strategy_scenario"))
+        if not strategy: raise ValueError("Custom verification strategy is not in the allow-list")
+        state=_state(); checks={}; observed={}
+        for service_id in strategy["recovery"]:
+            row=state.get(service_id,{})
+            observed[service_id]={key:row.get(key) for key in ("cpu_percent","memory_percent","latency_ms","error_rate","active_connections","max_connections")}
+            if service_id=="ledger-service":
+                checks["ledger_memory_below_80pct"]=row.get("memory_percent",999)<80
+                checks["ledger_pool_below_capacity"]=row.get("active_connections",999)<row.get("max_connections",0)
+                checks["ledger_latency_below_500ms"]=row.get("latency_ms",999999)<500
+            if service_id=="payments-api":
+                checks["payments_latency_below_500ms"]=row.get("latency_ms",999999)<500
+                checks["payments_error_rate_below_5pct"]=row.get("error_rate",999)<5
+                checks["payments_cpu_below_90pct"]=row.get("cpu_percent",999)<90
+            if service_id=="edge-gateway": checks["gateway_latency_below_500ms"]=row.get("latency_ms",999999)<500
+            if service_id=="fx-cache": checks["fx_cache_error_below_5pct"]=row.get("error_rate",999)<5
+            if service_id=="fx-service": checks["fx_service_latency_below_500ms"]=row.get("latency_ms",999999)<500
+        checks={key:checks.get(key,False) for key in strategy["checks"]}
+        verified=bool(checks) and all(checks.values()); ts=now()
+        result={"verified":verified,"checks":checks,"observed":observed,
+                "note":"Synthetic approved category remediation; no production infrastructure was changed."}
+        with get_connection() as conn:
+            conn.execute("UPDATE remediation_actions SET status=?,verification_json=?,verified_at=? WHERE action_id=?",
+                         ("verified" if verified else "verification_failed",json.dumps(result),ts,action_id))
+            if verified: conn.execute("UPDATE incidents SET status='resolved',updated_at=? WHERE incident_id=?",(ts,action["incident_id"]))
+        return get_action(action_id)
     spec = REMEDIATION_CATALOG.get(params.get("scenario"))
     if not spec:
         raise ValueError("No verification policy exists for this action")

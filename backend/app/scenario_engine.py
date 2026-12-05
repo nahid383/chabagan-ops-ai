@@ -2,7 +2,8 @@
 from datetime import datetime, timezone
 import uuid
 from .database import get_connection
-from .simulator import record_snapshot
+from .simulator import record_snapshot, latest_telemetry
+from .classification_engine import classify_existing_incident
 
 SCENARIOS = {
  "ledger_pool_saturation": {"name":"Database connection pool saturation","service":"ledger-service","affected":"payments-api","severity":"SEV-2","cause":"ledger-service connection pool saturation","summary":"Ledger connection pool is exhausted, with elevated downstream payment errors.","evidence_metric":"connection_pool","value":"120/120","threshold":"95%","observation":"Ledger connection pool is fully utilized while payment errors are elevated."},
@@ -33,6 +34,9 @@ def inject_scenario(scenario):
           (incident_id,service_id,evidence_type,observation,measured_value,threshold_value,created_at)
           VALUES (?,?,?,?,?,?,?)""",
           (incident_id,spec["service"],spec["evidence_metric"],spec["observation"],spec["value"],spec["threshold"],now))
+    current={row["service_id"]:row for row in latest_telemetry()}.get(spec["service"])
+    classification=classify_existing_incident(incident_id,"builtin_"+scenario,current or {})
     return {"simulation":snapshot,"detection":{"detected":True,"incident_id":incident_id,
       "probable_root_cause":spec["cause"],"affected_service":spec["affected"],
-      "evidence_count":1,"message":"Scenario-specific synthetic incident injected with deterministic evidence."}}
+      "evidence_count":1,"classification":classification,
+      "message":"Scenario-specific synthetic incident injected, detected and classified."}}

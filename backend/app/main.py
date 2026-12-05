@@ -1,7 +1,10 @@
 from datetime import datetime, timezone, timedelta
+import asyncio
+import json
+import secrets
 from dotenv import load_dotenv
 load_dotenv()
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from .database import get_connection, initialize_database
@@ -15,13 +18,15 @@ from .scenario_engine import list_scenarios, inject_scenario
 from .change_fixtures import seed_scenario_history
 from .analysis_engine import analyze_incident, latest_analysis
 from .remediation import create_plan, get_action, list_actions, approve_action, reject_action, execute_action, verify_action
+from .classification_engine import (list_categories, create_category, inject_category_signal,
+                                    scan_latest_telemetry, get_classification, ALLOWED_METRICS, seed_builtin_categories)
 import os
 import asyncio
 
 telemetry_task = None
 telemetry_collector_status = {"enabled": True, "interval_seconds": int(os.getenv("TELEMETRY_INTERVAL_SECONDS", "30")), "last_sample_at": None, "samples_written": 0}
 
-app = FastAPI(title="CHA-BAGAN OPS AI", version="0.3.0", description="Local incident intelligence demonstration")
+app = FastAPI(title="CHA-BAGAN OPS AI", version="0.4.0", description="Explainable incident intelligence and guarded remediation demonstration")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -37,6 +42,10 @@ async def telemetry_collection_loop():
             result = record_current_state_snapshot()
             telemetry_collector_status["last_sample_at"] = result["timestamp"]
             telemetry_collector_status["samples_written"] += result["services_recorded"]
+            # Run registered-category detection after every collector cycle.
+            scan_result = scan_latest_telemetry()
+            telemetry_collector_status["last_intelligence_scan_at"] = datetime.now(timezone.utc).isoformat()
+            telemetry_collector_status["last_detected_count"] = scan_result["detected_count"]
         except Exception as exc:
             # Keep the API alive if a periodic sample fails; report the error in status.
             telemetry_collector_status["last_error"] = str(exc)
@@ -46,6 +55,7 @@ async def startup():
     global telemetry_task
     initialize_database()
     seed_services()
+    seed_builtin_categories()
     with get_connection() as conn:
         has_data = conn.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0]
     if not has_data:
@@ -93,12 +103,16 @@ def audit_history(limit: int = 100):
             requested_by, approved_by, approval_note, created_at, approved_at, executed_at,
             verified_at, verification_json
             FROM remediation_actions ORDER BY created_at DESC LIMIT ?""", (limit,)).fetchall()
+        event_rows = conn.execute("SELECT * FROM platform_audit_events ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
     result = []
     for row in rows:
         item = dict(row)
         item["verification"] = json.loads(item.pop("verification_json")) if item.get("verification_json") else None
         result.append(item)
-    return {"records": result, "count": len(result)}
+    events=[]
+    for row in event_rows:
+        item=dict(row); item["details"]=json.loads(item.pop("details_json")); events.append(item)
+    return {"records": result, "events": events, "count": len(result), "event_count": len(events)}
 
 @app.get("/api/services")
 def services():
@@ -171,7 +185,10 @@ def telemetry_history(hours: int = 6, service_id: str | None = None):
 def incidents():
     with get_connection() as conn:
         rows = conn.execute("SELECT * FROM incidents ORDER BY created_at DESC").fetchall()
-    return [dict(row) for row in rows]
+    result=[]
+    for row in rows:
+        item=dict(row); item["classification"]=get_classification(item["incident_id"]); result.append(item)
+    return result
 
 @app.get("/api/incidents/{incident_id}")
 def incident_detail(incident_id: str):
@@ -181,7 +198,56 @@ def incident_detail(incident_id: str):
             raise HTTPException(status_code=404, detail="Incident not found")
         evidence = conn.execute("SELECT * FROM evidence WHERE incident_id = ? ORDER BY evidence_id", (incident_id,)).fetchall()
     return {"incident": dict(row), "evidence": [dict(x) for x in evidence],
+            "classification": get_classification(incident_id),
             "latest_analysis": latest_analysis(incident_id)}
+
+class CategoryCreateRequest(BaseModel):
+    category_id: str
+    name: str
+    description: str
+    service_id: str
+    metric: str
+    warning_threshold: float
+    critical_threshold: float
+    unit: str = "units"
+    auto_remediation_enabled: bool = False
+
+class DeveloperIncidentInjectRequest(BaseModel):
+    category_id: str
+    measured_value: float
+
+
+def require_ops_token(x_ops_token: str | None):
+    expected = os.getenv("OPS_TOKEN", "").strip()
+    if len(expected) < 32:
+        raise HTTPException(status_code=503, detail="Developer injection is disabled. Configure an OPS_TOKEN of at least 32 characters in backend/.env and restart the API.")
+    if not x_ops_token or not secrets.compare_digest(x_ops_token, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing operations token")
+
+@app.get("/api/intelligence/categories")
+def get_incident_categories():
+    return {"categories": list_categories(), "allowed_metrics": sorted(ALLOWED_METRICS)}
+
+@app.post("/api/developer/categories")
+def developer_create_category(request: CategoryCreateRequest, x_ops_token: str | None = Header(default=None, alias="x-ops-token")):
+    # Header alias is handled explicitly to keep the OpenAPI contract clear.
+    require_ops_token(x_ops_token)
+    try:
+        return create_category(request, "developer-token")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.post("/api/developer/incidents/inject")
+def developer_inject_incident(request: DeveloperIncidentInjectRequest, x_ops_token: str | None = Header(default=None, alias="x-ops-token")):
+    require_ops_token(x_ops_token)
+    try:
+        return inject_category_signal(request.category_id, request.measured_value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.post("/api/intelligence/scan")
+def intelligence_scan():
+    return scan_latest_telemetry()
 
 class SimulationRequest(BaseModel):
     scenario: str = "ledger_pool_saturation"
@@ -242,6 +308,7 @@ def reset_simulation():
     with get_connection() as conn:
         conn.execute("DELETE FROM analysis_runs")
         conn.execute("DELETE FROM remediation_actions")
+        conn.execute("DELETE FROM platform_audit_events")
         conn.execute("DELETE FROM evidence")
         conn.execute("DELETE FROM incidents")
         conn.execute("DELETE FROM config_changes")

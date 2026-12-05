@@ -51,4 +51,7 @@ def run_detection():
                 VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (incident_id, service_id, evidence_type, observation, measured, threshold, now))
 
-    return {"detected": True, "incident_id": incident_id, "probable_root_cause": "ledger-service connection pool saturation", "affected_service": "payments-api", "evidence_count": len(evidence_items), "message": "Incident detected using deterministic telemetry rules."}
+    from .classification_engine import seed_builtin_categories, classify_existing_incident
+    seed_builtin_categories()
+    classification=classify_existing_incident(incident_id,"builtin_ledger_pool_saturation",ledger)
+    return {"detected": True, "incident_id": incident_id, "probable_root_cause": "ledger-service connection pool saturation", "affected_service": "payments-api", "evidence_count": len(evidence_items), "classification":classification, "message": "Incident detected and classified using deterministic telemetry rules."}

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 
-const API_BASE = 'http://127.0.0.1:8000';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\\/+$/, '');
 const pretty = (value) => value == null ? '—' : value;
 
 export default function App() {
@@ -80,6 +80,21 @@ export default function App() {
   const [forensicReport, setForensicReport] = useState(null);
   const [forensicLoading, setForensicLoading] = useState(false);
   const [forensicError, setForensicError] = useState('');
+  const [sliReport, setSliReport] = useState(null);
+  const [sliError, setSliError] = useState('');
+  useEffect(() => {
+    if (!selectedDetail?.incident?.incident_id) { setSliReport(null); return; }
+    let cancelled = false;
+    fetch(`${API_BASE}/api/sli?service_id=payments-api&slo_target=99.9`)
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not load SLI');
+        return data;
+      })
+      .then(data => { if (!cancelled) { setSliReport(data); setSliError(''); } })
+      .catch(err => { if (!cancelled) setSliError(err.message); });
+    return () => { cancelled = true; };
+  }, [selectedDetail?.incident?.incident_id]);
   useEffect(() => {
     if (!selectedDetail?.incident?.incident_id) {
       setForensicReport(null);
@@ -704,6 +719,26 @@ export default function App() {
             <div className="table-wrap"><table><thead><tr><th>Service</th><th>Operation</th><th>Duration</th><th>Status</th><th>Trace ID</th></tr></thead><tbody>
               {forensicReport.trace_spans.map(span=><tr key={span.span_id}><td>{span.service_id}</td><td>{span.operation}</td><td>{span.duration_ms.toFixed(1)} ms</td><td>{span.status}</td><td>{span.trace_id}</td></tr>)}
             </tbody></table></div>
+            <h4>Configuration attribution</h4>
+            {forensicReport.attribution?.configuration_changes?.length ? forensicReport.attribution.configuration_changes.map(change=><div className="evidence-item" key={change.change_id}><strong>{change.change_id} · {change.service_id}</strong><p>{change.setting_name}: {change.old_value} → {change.new_value}</p><small>{change.description}</small></div>) : <p className="muted">No scenario-linked configuration revision found.</p>}
+            {forensicReport.attribution?.related_commits?.map(commit=><div className="evidence-item" key={commit.commit_hash}><strong>Commit {commit.commit_hash}</strong><p>{commit.message}</p><small>{commit.author} · {commit.service_id}</small></div>)}
+            <h4>Blast radius</h4>
+            <div className="classification-summary">
+              <div><small>Probable origin</small><strong>{forensicReport.blast_radius?.root_service}</strong></div>
+              <div><small>Direct impact</small><strong>{forensicReport.blast_radius?.directly_affected_services?.length || 0}</strong></div>
+              <div><small>Indirect impact</small><strong>{forensicReport.blast_radius?.indirectly_affected_services?.length || 0}</strong></div>
+              <div><small>Severity</small><strong>{forensicReport.blast_radius?.severity}</strong></div>
+              <p>Direct: {(forensicReport.blast_radius?.directly_affected_services || []).join(', ') || 'None'} · Indirect: {(forensicReport.blast_radius?.indirectly_affected_services || []).join(', ') || 'None'}</p>
+            </div>
+            <h4>User visible SLI and error budget</h4>
+            {sliError && <div className="alert">{sliError}</div>}
+            {sliReport ? <div className="classification-summary">
+              <div><small>1 hour SLI</small><strong>{sliReport.short_window.sli_percent ?? 'N/A'}%</strong></div>
+              <div><small>1 hour burn rate</small><strong>{sliReport.short_window.error_budget_burn_rate ?? 'N/A'}x</strong></div>
+              <div><small>6 hour SLI</small><strong>{sliReport.long_window.sli_percent ?? 'N/A'}%</strong></div>
+              <div><small>6 hour burn rate</small><strong>{sliReport.long_window.error_budget_burn_rate ?? 'N/A'}x</strong></div>
+              <p>Eligible requests: {sliReport.short_window.total_user_requests} · Failed: {sliReport.short_window.failed_user_requests} · Excluded: {sliReport.short_window.excluded_requests} · SLO: {sliReport.short_window.slo_target_percent}%</p>
+            </div> : <p className="muted">Calculating service level indicators…</p>}
             <div className="limitations"><strong>Forensic limitations</strong><ul>{forensicReport.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></div>
           </>}
         </section>

@@ -28,10 +28,18 @@ telemetry_task = None
 telemetry_collector_status = {"enabled": True, "interval_seconds": int(os.getenv("TELEMETRY_INTERVAL_SECONDS", "30")), "last_sample_at": None, "samples_written": 0}
 
 app = FastAPI(title="CHA-BAGAN OPS AI", version="0.5.0", description="Explainable incident intelligence and guarded remediation demonstration")
+_default_cors_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+_configured_cors_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
+    allow_origins=list(dict.fromkeys(_default_cors_origins + _configured_cors_origins)),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 async def telemetry_collection_loop():

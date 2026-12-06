@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: chabagan-ops-ai-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.2
+      - key: CHABAGAN_DB_PATH
+        value: /tmp/chabagan_ops.db
+      - key: TELEMETRY_INTERVAL_SECONDS
+        value: 30
+      - key: CORS_ORIGINS
+        value: http://localhost:5173
+      - key: OPS_TOKEN
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
